@@ -1,0 +1,622 @@
+import { icons } from './icons.mjs'
+import { models, materials, percent, area, bounds, distance } from './engine.mjs'
+import { limits } from './imports.mjs'
+import { roomLabel, apLabel } from './map.mjs'
+
+export const esc = (s) =>
+  String(s ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  )
+export const icon = (name, size = 17) =>
+  `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || ''}</svg>`
+export const btn = (action, ico, label, css = '', more = '') =>
+  `<button data-act="${action}" class="${css}" ${more}>${ico ? icon(ico) : ''}${label}</button>`
+export const tiny = (action, ico, label, active = false, disabled = false) =>
+  btn(
+    action,
+    ico,
+    '',
+    'tiny' + (active ? ' on' : ''),
+    `title="${label}" aria-label="${label}" ${disabled ? 'disabled' : ''}`,
+  )
+export const row = (name, value, style = '') =>
+  `<div class="row"><span>${name}</span><b class="${style}">${value}</b></div>`
+export const note = (text, style = '') =>
+  `<div class="note ${style}">${icon(style === 'warn' ? 'TriangleAlert' : 'Info', 16)}<span>${text}</span></div>`
+export const head = (title, back = true, right = '') =>
+  `<div class="phead">${back ? tiny('home', 'ArrowLeft', 'Back to overview') : ''}<h2>${title}</h2>${right}</div>`
+export const num = (key, title, val, unit, min, max, step = 'any', extra = '') =>
+  `<label class="field">${title}<span><input type="number" id="${key}" name="${key}" min="${min}" max="${max}" step="${step}" value="${val ?? ''}" ${extra}><small>${unit}</small></span></label>`
+const setting = (c, k, title, unit) => num(k, title, c[k], unit, ...limits[k], 'any', 'data-cfg required')
+export const select = (key, title, items, val, extra = '') =>
+  `<label class="field">${title}<select name="${key}" id="${key}" ${extra}>${Object.entries(items)
+    .map(([k, label]) => `<option value="${esc(k)}" ${val === k ? 'selected' : ''}>${esc(label)}</option>`)
+    .join('')}</select></label>`
+const sect = (title, content, action = '') =>
+  `<section class="part"><div class="stitle"><h3>${title}</h3>${action}</div>${content}</section>`
+const primary = (action, title, ico = 'ArrowRight', disabled = false) =>
+  btn(action, ico, title, 'primary wide', disabled ? 'disabled' : '')
+const foot = (html) => `<div class="foot">${html}</div>`
+const content = (html) => `<div class="body">${html}</div>`
+const tabButton = (action, label) => btn(action, '', label, 'link')
+export const m = (n) => (Number.isFinite(n) ? n.toFixed(1) + ' m' : '—')
+export const toolDefs = [
+  ['select', 'MousePointer2', 'Select or move (V)'],
+  ['pan', 'Hand', 'Pan (H)'],
+  ['scale', 'Ruler', 'Set scale (S)'],
+  ['outline', 'Pentagon', 'Coverage boundary (B)'],
+  ['walls', 'BrickWall', 'Draw wall (W)'],
+  ['racks', 'Columns3', 'Mark rack (R)'],
+  ['omit', 'SquareDashed', 'Exclude area (E)'],
+  ['MDF', 'Server', 'Place MDF (M)'],
+  ['IDF', 'Network', 'Place IDF (I)'],
+  ['aps', 'Wifi', 'Place access point (A)'],
+]
+export function top(p, state) {
+  return `<button class="brand" data-act="projects" title="Open plans"><span class="mark">${icon('Wifi', 25)}</span>SignalPlan</button>
+  <div class="crumb">${btn('projects', 'Folder', `<span>${esc(p.name)}</span>${icon('ChevronDown', 14)}`, 'ghost name', 'title="Open plans"')}
+  ${p.demo ? '<span class="badge">Sample</span>' : ''}</div>
+  <div class="actions"><span id="saved">${icon('CheckCheck', 16)}${state.saved}</span>
+  ${tiny('help', 'CircleHelp', 'How to plan a floor')}
+  ${btn('import', 'Upload', '<span>Import plan</span>', 'outline', 'aria-label="Import plan"')}
+  ${btn('export', 'Download', '<span>Export</span>' + icon('ChevronDown', 14), 'dark', 'aria-label="Export"')}</div>`
+}
+export function bars(p, state) {
+  const { tool, view, zoom, layer } = state
+  return {
+    tools: toolDefs
+      .map(([id, s, t], i) =>
+        [2, 7].includes(i) ? '<div class="sep"></div>' + toolButton(id, s, t) : toolButton(id, s, t),
+      )
+      .join(''),
+    views: [
+      ['coverage', 'Radio', 'Coverage'],
+      ['cabling', 'Cable', 'Cabling'],
+      ['drawing', 'Layers', 'Drawing'],
+    ]
+      .map(([id, ico, label]) =>
+        btn('view:' + id, ico, label, view === id ? 'on' : '', `aria-pressed="${view === id}"`),
+      )
+      .join(''),
+    history:
+      tiny('undo', 'Undo2', 'Undo (Ctrl+Z)', false, !state.canUndo) +
+      tiny('redo', 'Redo2', 'Redo (Ctrl+Y)', false, !state.canRedo),
+    zoom:
+      tiny('out', 'Minus', 'Zoom out') +
+      btn('fit', '', Math.round(zoom * 100) + '%', 'scale', 'title="Fit drawing"') +
+      tiny('in', 'Plus', 'Zoom in') +
+      '<div class="sep"></div>' +
+      tiny('fit', 'Maximize', 'Fit drawing'),
+    legend:
+      view === 'coverage' && state.stats
+        ? `<button data-act="layer" class="legendKey" title="Toggle coverage and gaps">${layer === 'gaps' ? '<i class="dot over"></i>Gaps only · Show signal' : `<span>Signal <small>dBm</small></span><span class="spectrum">${p.cfg.target - 5}<i></i>${p.cfg.target + 14}</span>`}</button>`
+        : view === 'cabling'
+          ? '<span><i class="dot ok"></i>Within</span><span><i class="dot near"></i> &lt;5 m left</span><span><i class="dot over"></i>Over limit</span>'
+          : `<span>${icon('Ruler', 15)}${sizeText(p)}</span>`,
+  }
+  function toolButton(id, s, t) {
+    const inner = id === 'MDF' || id === 'IDF' ? `<span class="mini">${id}</span>` : ''
+    return btn(
+      'tool:' + id,
+      s,
+      inner,
+      'tool' + (tool === id ? ' on' : ''),
+      `title="${t}" aria-label="${t}" aria-pressed="${tool === id}"`,
+    )
+  }
+}
+export function sizeText(p) {
+  const b = bounds(p.outline)
+  return p.ppm ? `${+(b.w / p.ppm).toFixed(1)} × ${+(b.h / p.ppm).toFixed(1)} m` : 'Scale needed'
+}
+function modelMenu(c) {
+  return `<label class="model">${icon('Wifi', 20)}
+  <span><select aria-label="Access point model" id="model" name="model" data-cfg>${Object.keys(models)
+    .map((id) => `<option ${id === c.model ? 'selected' : ''} value="${id}">Aruba ${id}</option>`)
+    .join('')}</select>
+  <small>${models[c.model].label}</small></span>${icon('ChevronDown', 16)}</label>`
+}
+function gain(c) {
+  return c.model === 'AP-634'
+    ? setting(c, 'gain', 'External gain after cable loss', 'dBi') +
+        (c.gain == null ? note('Enter the installed antenna gain to estimate signal.', 'warn') : '')
+    : ''
+}
+function auto(p, s) {
+  if (!p.ppm) return primary('tool:scale', 'Set floor scale', 'Ruler')
+  if (p.cfg.model === 'AP-634' && p.cfg.gain == null)
+    return primary('settings', 'Set antenna gain', 'SlidersHorizontal')
+  return primary('auto', 'Auto-place APs', 'Sparkles')
+}
+function roomControls() {
+  return `<div class="split">${btn('tool:MDF', 'Server', 'Add MDF')}${btn('tool:IDF', 'Network', 'Add IDF')}</div>`
+}
+const noRoom = () => note('Mark an MDF or IDF to check cable reach.') + roomControls()
+export function cableSummary(p, s) {
+  const ok = s.wires.filter((w) => w && w.status !== 'over').length
+  const longest = Math.max(...s.wires.map((w) => w?.total ?? 0), 0)
+  const near = s.wires.filter((w) => w?.status === 'near').length
+  const over = p.aps.length - ok
+  return !p.rooms.length
+    ? noRoom()
+    : !p.aps.length || !p.ppm
+      ? row('Equipment rooms', p.rooms.length)
+      : `<div class="checkline ${over ? 'alert' : near ? 'amber' : ''}">${icon(over || near ? 'TriangleAlert' : 'CircleCheck', 19)}<span>${over ? over + ' over limit' : near ? near + ' near limit' : 'All runs within limits'}</span><b>${ok}/${p.aps.length}</b></div>` +
+        row('Longest channel', m(longest)) +
+        row('Equipment rooms', p.rooms.length)
+}
+function overview(p, s) {
+  const t = s.stats,
+    c = p.cfg,
+    warning = s.issues.filter((i) => i.length).length
+  const summary = t
+    ? `<div class="summary">
+    <div class="ring"><svg viewBox="0 0 108 108"><circle cx="54" cy="54" r="48"/><circle class="progress" cx="54" cy="54" r="48" pathLength="100" stroke-dasharray="${(100 * t.primary) / t.n} 100"/></svg>
+    <div><strong>${percent(t.primary, t.n)}</strong><small>Coverage</small></div></div>
+    <div class="figures">${row('Access points', p.aps.length)}${row('2+ APs', percent(t.secondary, t.n))}
+    ${btn('layer', '', `<span>Gap samples</span><b>${t.gaps}</b>`, 'gap' + (t.gaps ? ' hot' : ''), 'title="Toggle gaps only"')}</div></div>`
+    : note(
+        !p.ppm
+          ? 'Confirm a distance to estimate coverage.'
+          : p.aps.length
+            ? 'Check your antenna gain and coverage area.'
+            : 'Place an AP or run auto-placement.',
+      )
+  return (
+    head('Plan overview', false, tiny('settings', 'SlidersHorizontal', 'Planning settings')) +
+    content(
+      `<div class="sub">${icon('Scan', 15)}${sizeText(p)}<i></i>${p.ppm ? Math.round(area(p.outline) / p.ppm ** 2).toLocaleString('en-US') + ' m²' : 'Set scale'}</div>` +
+        (p.notice ? note(esc(p.notice), 'warn') : '') +
+        sect(
+          'Signal coverage',
+          summary +
+            `<button class="detail" data-act="settings">${icon('Activity', 14)}5 GHz · ${c.target} dBm target${icon('ChevronRight', 14)}</button>` +
+            (warning ? btn('issues', 'TriangleAlert', warning + ' mounts to review', 'warning wide') : ''),
+          tabButton('layer', s.layer === 'gaps' ? 'Show all' : 'View gaps'),
+        ) +
+        sect(
+          'Access points',
+          modelMenu(c) + gain(c) + row('Mounting height', m(c.height)) + row('Target spacing', m(c.spacing)),
+          tabButton('settings', 'Edit'),
+        ) +
+        sect(
+          'Cable runs',
+          cableSummary(p, s),
+          tabButton('view:cabling', 'Details ' + icon('ChevronRight', 13)),
+        ) +
+        sect(
+          'Floor plan',
+          row('Scale', esc(p.source)) +
+            row('Walls / rack rows', p.walls.length + ' / ' + p.racks.length) +
+            (p.suggestions ? btn('detect', 'ScanSearch', 'Review detections', 'wide') : '') +
+            btn('drawing', 'Layers', 'Edit drawing', 'wide'),
+          tabButton('tool:scale', 'Calibrate'),
+        ),
+    ) +
+    foot(
+      auto(p, s) +
+        `<button class="caption" data-act="help">${icon('Info', 13)}Planning estimate · Verify on site</button>`,
+    )
+  )
+}
+function cabling(p, s) {
+  const list = s.wires.map((w, i) => ({ w, i })).sort((a, b) => (b.w?.total || 0) - (a.w?.total || 0))
+  return (
+    head('Cable runs', false, tiny('wireFAQs', 'SlidersHorizontal', 'Cable assumptions')) +
+    content(
+      sect(
+        'Copper limits',
+        row('Permanent link', '90 m') +
+          row('Channel with cords', '100 m') +
+          btn('wireFAQs', 'Settings2', 'Route allowances', 'wide'),
+      ) +
+        sect(
+          'Equipment rooms',
+          roomControls() +
+            p.rooms
+              .map((r, i) =>
+                btn(
+                  'pick:rooms:' + i,
+                  'Server',
+                  roomLabel(r) +
+                    `<span class="tail">${s.wires.filter((w) => w?.room === r).length} runs</span>`,
+                  'listitem',
+                ),
+              )
+              .join(''),
+        ) +
+        sect(
+          'AP schedule',
+          (!p.ppm
+            ? note('Set the map scale before checking cable runs.')
+            : p.rooms.length
+              ? cableSummary(p, s)
+              : note('Place an MDF or IDF on the map.')) +
+            `<p class="muted">Select a run to trace its route. Dashed lines use a right-angle estimate.</p>` +
+            list
+              .map(({ w, i }) =>
+                btn(
+                  'pick:aps:' + i,
+                  '',
+                  `<i class="dot ${w?.status || ''}"></i>${apLabel(p.aps[i])}<span class="via">${w ? roomLabel(w.room) : 'Unassigned'}</span><b class="tail ${w?.status || ''}">${m(w?.total)}</b>${icon('ChevronRight', 14)}`,
+                  'listitem',
+                ),
+              )
+              .join(''),
+          tabButton('csv', 'CSV ' + icon('Download', 13)),
+        ),
+    ) +
+    foot(auto(p, s))
+  )
+}
+function assumptions(p, s, cableOnly = false) {
+  const c = p.cfg
+  const group = (fields) =>
+    `<div class="pair">${fields.map(([k, title, unit]) => setting(c, k, title, unit)).join('')}</div>`
+  return (
+    head(cableOnly ? 'Cable settings' : 'Planning settings') +
+    content(
+      cableOnly
+        ? sect(
+            'Per cable run',
+            group([
+              ['rise', 'Total vertical', 'm'],
+              ['slack', 'Service loops', 'm'],
+              ['cords', 'All patch cords', 'm'],
+            ]) +
+              note(
+                'Plan distance + vertical + loops must stay within 90 m. Include all cords for the 100 m channel check.',
+              ) +
+              `<p class="muted">Enter the full rise and drop for each run. Review penetrations, tray detours, patching, cable type and site conditions with your installer.</p>`,
+          )
+        : sect(
+            'Access point',
+            modelMenu(c) +
+              gain(c) +
+              group([
+                ['height', 'Mount height', 'm'],
+                ['power', 'Radio TX', 'dBm'],
+                ['spacing', 'AP spacing', 'm'],
+                ['clearance', 'Wall clearance', 'm'],
+                ['rackClearance', 'Rack clearance', 'm'],
+              ]) +
+              `<p class="muted">Minimum spacing ${m(c.spacing * 0.65)}. Barriers can allow closer APs.</p>`,
+          ) +
+            sect(
+              '5 GHz link budget',
+              group([
+                ['target', 'Signal target', 'dBm'],
+                ['client', 'Client EIRP', 'dBm'],
+                ['device', 'Client height', 'm'],
+                ['margin', 'Loss reserve', 'dB'],
+                ['exponent', 'Path loss n', ''],
+              ]) +
+                note(
+                  'Use the weakest client you need to serve. Verify antenna orientation, power and stock levels on site.',
+                ) +
+                btn('help', 'BookOpen', 'How estimates work', 'wide'),
+            ),
+    ) +
+    foot(primary('home', 'Done', 'Check'))
+  )
+}
+function drawingPanel(p, s) {
+  return (
+    head('Floor plan', false) +
+    content(
+      sect(
+        'Map scale',
+        row('Drawing', sizeText(p)) +
+          row('Source', esc(p.source)) +
+          btn('tool:scale', 'Ruler', 'Set scale', 'wide'),
+      ) +
+        sect(
+          'Plan features',
+          toolDefs
+            .slice(3, 7)
+            .map(([id, ico]) =>
+              btn(
+                'tool:' + id,
+                ico,
+                { outline: 'Trace boundary', walls: 'Draw walls', racks: 'Mark racks', omit: 'Exclude area' }[
+                  id
+                ] + `<span class="tail">${p[id].length}${id === 'outline' ? ' points' : ''}</span>`,
+                'listitem',
+              ),
+            )
+            .join('') +
+            (p.image
+              ? btn(
+                  'detect',
+                  'ScanSearch',
+                  p.suggestions ? 'Review detections' : 'Scan for walls & racks',
+                  'wide',
+                )
+              : '') +
+            btn(
+              'togglePins',
+              s.showPins ? 'EyeOff' : 'Eye',
+              s.showPins ? 'Hide markers' : 'Show markers',
+              'wide',
+            ),
+        ) +
+        sect('Place equipment', roomControls() + btn('tool:aps', 'Wifi', 'Place access point', 'wide')) +
+        note('Click any wall, rack or marker to inspect it. Drag APs and rooms to move them.'),
+    ) +
+    foot(auto(p, s))
+  )
+}
+function scalePanel(p, s) {
+  const hint = p.scaleHint,
+    d = s.pending.length === 2 ? distance(...s.pending) : 0
+  const width = bounds(p.outline).w,
+    isArea = ['sqft', 'sqm'].includes(s.unit)
+  const unit = select(
+    'unit',
+    'Units',
+    { m: 'Metres', ft: 'Feet', in: 'Inches', mm: 'Millimetres', sqft: 'Square feet', sqm: 'Square metres' },
+    s.unit || 'm',
+  )
+  return (
+    head('Set scale') +
+    content(
+      sect(
+        'Drawing scale',
+        (p.ppm ? row('Current size', sizeText(p)) + row('Source', esc(p.source)) : '') +
+          (hint?.ratio
+            ? note(
+                `PDF scale 1:${hint.ratio} · estimated width ${m(width / hint.ppm)}. Verify the original sheet size and view.`,
+              ) + primary('useHint', 'Use printed scale', 'Check')
+            : note(esc(hint?.warning || 'Use a known width, distance or room area.'))) +
+          (hint
+            ? `<details><summary>Enter a sheet scale</summary>${num('ratio', 'PDF scale denominator', '', '1 : n', 1, 100000)}${btn('ratio', 'Check', 'Use ratio', 'wide')}</details>`
+            : ''),
+      ) +
+        sect(
+          isArea ? 'Known area' : d ? 'Known distance' : 'Quick reference',
+          `<p class="muted">${isArea ? (d ? 'Enter the area of that rectangle.' : 'Click opposite corners of a rectangular room, or use the whole outlined area.') : d ? 'Enter the actual distance between your two marks.' : s.pending.length ? 'Click the second point on the drawing.' : 'Enter the real width of the dotted boundary, or click two points on any known dimension.'}</p>
+    <div class="pair">${num('known', isArea ? (d ? 'Room area' : 'Outlined area') : d ? 'Distance' : 'Boundary width', s.known || '', '', 0.001, 10000000)}${unit}</div>` +
+            primary(
+              'measure',
+              isArea ? 'Use area' : d ? 'Use distance' : 'Use boundary width',
+              'Ruler',
+              s.pending.length === 1,
+            ) +
+            (s.pending.length ? btn('resetPoints', 'RotateCcw', 'Start again', 'wide') : '') +
+            btn('tool:outline', 'Pentagon', 'Adjust boundary', 'wide'),
+        ) +
+        note(
+          'Know the square footage? Select Square feet and click opposite room corners. Use a long reference to reduce scale error.',
+        ),
+    ) +
+    foot(btn('home', 'ArrowLeft', 'Back to plan', 'wide'))
+  )
+}
+function detections(p, s) {
+  const a = p.suggestions,
+    left = (k) => a[k].filter((_, i) => !s.rejected.has(k + i)).length
+  const toggle = (key, title) =>
+    `<label class="tick"><input type="checkbox" id="${key}" ${s[key] ? 'checked' : ''}>${title}</label>`
+  return (
+    head('Review drawing') +
+    content(
+      sect(
+        'Suggested features',
+        note(
+          'Click an orange suggestion to exclude it. Click again to restore. Borders and text can look like walls.',
+        ) +
+          toggle('useWalls', left('walls') + ' walls · Drywall, 3 dB') +
+          toggle('useRacks', left('racks') + ' racks · Stocked, 9 dB') +
+          `<p class="muted">Apply the marks you want, then select any of them to change the loss or remove it.</p>` +
+          btn('tool:outline', 'Pentagon', 'Trace coverage area', 'wide') +
+          btn('skipDetect', 'X', 'Skip suggestions', 'wide'),
+      ),
+    ) +
+    foot(primary('acceptDetect', 'Apply suggestions', 'Check'))
+  )
+}
+const mountOption = (checked) =>
+  `<label class="tick"><input type="checkbox" id="mountOnly" ${checked ? 'checked' : ''}>Keep testing signal in this area</label>`
+function toolPanel(p, s) {
+  const t = s.tool,
+    count = s.pending.length
+  const title = {
+    MDF: 'Place MDF',
+    IDF: 'Place IDF',
+    aps: 'Place access point',
+    walls: 'Draw walls',
+    racks: 'Mark racks',
+    omit: 'Exclude area',
+    outline: 'Trace boundary',
+    route: 'Trace cable',
+  }[t]
+  const barrier = ['walls', 'racks'].includes(t)
+  const message = {
+    MDF: 'Mark the main distribution frame. Each AP uses the closest room by estimated run length.',
+    IDF: 'Mark an intermediate distribution frame. Unassigned APs automatically use the shortest estimated run.',
+    aps: 'Click a clear mounting location. A manually added AP is pinned when you replan.',
+    walls: 'Click both ends of each wall segment.',
+    racks: 'Click opposite corners of each rack row. APs and coverage samples stay out of racks.',
+    omit: 'Click opposite corners to prevent AP mounts. Check below to keep measuring estimated coverage here.',
+    outline:
+      'Click opposite corners for a rectangle. For other shapes, click every corner in order and close the boundary.',
+    route: 'Click each bend from the room toward the AP. The final segment connects to the AP when you finish.',
+  }[t]
+  return (
+    head(title) +
+    content(
+      sect(
+        'On the drawing',
+        note(message) +
+          (t === 'omit' ? mountOption(s.mountOnly) : '') +
+          (barrier ? materialForm(t, s.material, s.loss) : '') +
+          (t === 'outline' && count === 2 ? primary('rectOutline', 'Use rectangle', 'Square') : '') +
+          (t === 'route' ? row('Destination', apLabel(p.aps[s.routeIndex])) : '') +
+          (count
+            ? btn('backPoint', 'Undo2', 'Undo point', 'wide', count === 1 && t === 'route' ? 'disabled' : '')
+            : '') +
+          (p[t] ? row('On this floor', p[t].length) : '') +
+          (t === 'MDF' || t === 'IDF' ? row('Equipment rooms', p.rooms.length) + roomControls() : '') +
+          (t === 'walls' ? btn('tool:racks', 'Columns3', 'Mark racks', 'wide') : '') +
+          (t === 'racks' ? btn('tool:MDF', 'Server', 'Next · Place MDF', 'wide') : ''),
+      ),
+    ) +
+    foot(
+      t === 'route'
+        ? primary('finish', 'Finish route', 'Check')
+        : t === 'outline'
+          ? primary('finish', 'Close boundary', 'Pentagon', count < 3)
+          : primary('home', 'Done', 'Check'),
+    )
+  )
+}
+function materialForm(t, material, loss) {
+  const choices = Object.keys(materials).filter((m) => m.includes('rack') === (t === 'racks'))
+  return (
+    select('material', 'Material', Object.fromEntries(choices.map((k) => [k, k])), material) +
+    num('loss', 'Loss per crossing', loss, 'dB', 0, 80)
+  )
+}
+function inspect(p, s) {
+  const { kind: k, index: i } = s.selection,
+    q = p[k][i],
+    w = s.wires[i]
+  let title, body
+  if (k === 'aps') {
+    title = apLabel(q)
+    body =
+      sect(
+        'Access point',
+        row('Hardware', 'Aruba ' + p.cfg.model) +
+          row('Mounting height', m(p.cfg.height)) +
+          (s.issues[i]?.length ? note(s.issues[i].join(' · '), 'warn') : '') +
+          btn(
+            'lock',
+            q.locked ? 'PinOff' : 'Pin',
+            q.locked ? 'Unpin for auto-placement' : 'Keep position on replan',
+            'wide',
+          ),
+      ) +
+      sect(
+        'Cable run',
+        !p.rooms.length
+          ? noRoom()
+          : !w
+            ? note('Set the scale to calculate a run.')
+            : select(
+                'assign',
+                'Equipment room',
+                { '': 'Nearest available', ...Object.fromEntries(p.rooms.map((r) => [r.id, roomLabel(r)])) },
+                q.room || '',
+              ) +
+              row('Connected to', roomLabel(w.room)) +
+              row('Straight line', m(w.direct)) +
+              row(w.manual ? 'Traced route' : 'Right-angle route', m(w.path)) +
+              row('Rise + slack', m(p.cfg.rise + p.cfg.slack)) +
+              row('Permanent link', m(w.link) + ' / 90 m', w.link > 90 ? 'over' : '') +
+              row('Patch cords', m(p.cfg.cords)) +
+              row('Full channel', m(w.total) + ' / 100 m', w.status) +
+              note(
+                w.status === 'over'
+                  ? `Over by ${m(-w.remaining)}. Move the AP, trace the pathway or add an IDF.`
+                  : `${m(Math.max(0, w.remaining))} spare. ${w.crossing ? 'Check wall or rack crossings.' : 'Confirm the installed route.'}`,
+                w.status === 'ok' ? '' : 'warn',
+              ) +
+              btn('route', 'Route', w.manual ? 'Redraw cable' : 'Trace actual route', 'wide') +
+              (w.manual ? btn('clearRoute', 'RotateCcw', 'Reset to estimate', 'wide') : ''),
+      )
+  } else if (k === 'rooms') {
+    title = roomLabel(q)
+    body = sect(
+      'Assigned runs',
+      row('Connected APs', s.wires.filter((w) => w?.room === q).length) +
+        s.wires
+          .map((w, j) =>
+            w?.room === q
+              ? btn(
+                  'pick:aps:' + j,
+                  'Wifi',
+                  apLabel(p.aps[j]) + `<b class="tail ${w.status}">${m(w.total)}</b>`,
+                  'listitem',
+                )
+              : '',
+          )
+          .join('') +
+        note('Drag the room to recalculate distances. Traced routes keep their bends.'),
+    )
+  } else {
+    title = { racks: 'Rack row', omit: 'Excluded area', walls: 'Wall segment' }[k]
+    body = sect(
+      'Properties',
+      (p.ppm
+        ? k === 'walls'
+          ? row('Length', m(distance(q.a, q.b) / p.ppm))
+          : row('Size', m(q.w / p.ppm) + ' × ' + m(q.h / p.ppm))
+        : '') + (k !== 'omit' ? materialForm(k, q.material, q.loss) : mountOption(q.mountOnly)),
+    )
+  }
+  return head(title) + content(body) + foot(btn('delete', 'Trash2', 'Remove ' + title, 'danger wide'))
+}
+export function panel(p, s) {
+  if (s.proposals && p.suggestions) return detections(p, s)
+  if (s.tool === 'scale') return scalePanel(p, s)
+  if (!['pan', 'select'].includes(s.tool)) return toolPanel(p, s)
+  if (s.selection) return inspect(p, s)
+  if (s.probe) {
+    const ranked = s.probe.ranked,
+      best = ranked[0]
+    return (
+      head('Signal at this point') +
+      content(
+        sect(
+          'Estimated signal',
+          row('Best AP', apLabel(p.aps[best.i])) +
+            row('Signal', best.db.toFixed(1) + ' dBm', best.db < p.cfg.target ? 'over' : 'ok') +
+            row('Target', p.cfg.target + ' dBm') +
+            row('Barrier loss', best.loss + ' dB') +
+            row('Horizontal distance', m(best.d)) +
+            row('APs above target', ranked.filter((v) => v.db >= p.cfg.target).length),
+        ) +
+          sect(
+            'Strongest access points',
+            ranked
+              .slice(0, 5)
+              .map((v) =>
+                btn(
+                  'pick:aps:' + v.i,
+                  'Wifi',
+                  apLabel(p.aps[v.i]) + `<b class="tail">${v.db.toFixed(1)} dBm</b>`,
+                  'listitem',
+                ),
+              )
+              .join(''),
+          ) +
+          note(
+            'Click another point on the floor to compare the estimate. Actual signal depends on antenna direction, stock, client and site conditions.',
+          ),
+      ) +
+      foot(primary('home', 'Done', 'Check'))
+    )
+  }
+  if (s.panel === 'settings' || s.panel === 'wireFAQs') return assumptions(p, s, s.panel === 'wireFAQs')
+  if (s.panel === 'issues')
+    return (
+      head('Mount review') +
+      content(
+        sect(
+          'Check these positions',
+          s.issues
+            .map((a, i) =>
+              a.length
+                ? btn('pick:aps:' + i, 'Wifi', apLabel(p.aps[i]) + ' · ' + a.join(', '), 'listitem')
+                : '',
+            )
+            .join('') || 'No placement warnings.',
+        ),
+      )
+    )
+  if (s.view === 'cabling') return cabling(p, s)
+  if (s.view === 'drawing') return drawingPanel(p, s)
+  return overview(p, s)
+}

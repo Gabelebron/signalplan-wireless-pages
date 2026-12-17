@@ -6,20 +6,47 @@
     <meta name="robots" content="noindex,nofollow" />
     <meta name="google-site-verification" content="sac6dPoysksxwomjO_it71Jr_cg272jp3nRfq3--XBc" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-    <title>Avantor SignalPlan</title>
-    <meta name="description" content="Shared wireless planning workspace for Avantor projects. No login required." />
-    <script type="module" crossorigin src="/signalplan-wireless-pages/assets/index-Dtf3ST1U.js"></script>
-    <link rel="stylesheet" crossorigin href="/signalplan-wireless-pages/assets/index-BEWlSTML.css">
+    <title>SignalPlan · Wireless planner</title>
+    <meta
+      name="description"
+      content="Design a wireless floor plan, review AP coverage and estimate copper cable runs to your MDFs and IDFs."
+    />
+    <link rel="stylesheet" href="./studio/studio.css" />
+    <script type="importmap">
+      { "imports": { "./assets/index-Dtf3ST1U.js": "./studio/preload.mjs" } }
+    </script>
+    <script type="module" src="./studio/app.mjs"></script>
   </head>
   <body>
-    <div id="root">
-      <main>
-        <h1>SignalPlan wireless planning</h1>
-        <p>Plan Wi-Fi access-point locations on a floor plan. No account, password, or software installation is required.</p>
-        <p>This is a public shared workspace. Anyone can view and edit projects and uploaded plans. Do not upload confidential information.</p>
-        <p>Opening the planning workspace…</p>
-      </main>
-    </div>
+    <header id="top"></header>
+    <main>
+      <section id="stage" aria-label="Interactive floor plan">
+        <svg
+          id="map"
+          xmlns="http://www.w3.org/2000/svg"
+          role="group"
+          aria-label="Floor plan design canvas"
+          tabindex="0"
+        ></svg>
+        <div id="tools"></div>
+        <div id="views"></div>
+        <div id="history"></div>
+        <div id="legend"></div>
+        <div id="zoom"></div>
+        <div id="tip" role="status"></div>
+        <div id="drop">Drop a floor plan here</div>
+      </section>
+      <aside id="panel" aria-label="Floor plan controls"></aside>
+    </main>
+    <dialog id="modal"></dialog>
+    <input
+      type="file"
+      id="file"
+      hidden
+      accept=".png,.jpg,.jpeg,.webp,.pdf,.json,image/png,image/jpeg,image/webp,application/pdf,application/json"
+    />
+    <div id="toast" role="status" aria-live="polite"></div>
+    <div id="paper"></div>
     <noscript>SignalPlan needs JavaScript enabled to display the interactive planning tools.</noscript>
   </body>
 </html>

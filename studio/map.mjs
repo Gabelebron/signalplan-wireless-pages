@@ -1,0 +1,181 @@
+import { bounds, clamp, rectPoints, edges } from './engine.mjs'
+import { drawing } from './sample.mjs'
+
+export const colors = { ok: '#07877d', over: '#dc3546', near: '#c26c05', none: '#6e7b91' }
+export const roomLabel = (r) => r.id.replace(/(\d+)$/, (_, n) => ' ' + n.padStart(2, '0'))
+export const apLabel = (a) => 'AP ' + String(a.id).padStart(2, '0')
+const pts = (points) => points.map((q) => q.x + ',' + q.y).join(' ')
+const line = (a, b) => `M${a.x} ${a.y}L${b.x} ${b.y}`
+const rect = (r) => `x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}"`
+const ramp = [
+  [237, 88, 89],
+  [252, 186, 76],
+  [248, 225, 120],
+  [111, 220, 161],
+  [32, 207, 187],
+  [42, 177, 220],
+]
+export function heatImage(s, t) {
+  const cv = document.createElement('canvas')
+  cv.width = s.nx
+  cv.height = s.ny
+  const ctx = cv.getContext('2d')
+  const pix = ctx.createImageData(s.nx, s.ny)
+  for (const c of s.cells) {
+    const k = 4 * (c.i + c.j * s.nx),
+      v = c.db - t
+    const x = v < 0 ? clamp(1 + v / 5, 0, 0.96) : clamp(2 + v / 4.4, 2, 4.99)
+    const n = Math.floor(x)
+    for (let i = 0; i < 3; i++) pix.data[k + i] = ramp[n][i] * (1 - x + n) + ramp[n + 1][i] * (x - n)
+    pix.data[k + 3] = v < 0 ? 190 : 136
+  }
+  ctx.putImageData(pix, 0, 0)
+  return cv.toDataURL()
+}
+
+export function fitBox(p, stage, zoom, pan) {
+  const { width, height } = stage.getBoundingClientRect()
+  const slim = width < 660
+  const left = slim ? 12 : 78,
+    right = slim ? 12 : 32,
+    top = slim ? 55 : 64,
+    bottom = slim ? 89 : 87
+  const unit =
+    1 / (zoom * Math.min(Math.max(100, width - left - right) / p.w, Math.max(100, height - top - bottom) / p.h))
+  const w = width * unit,
+    h = height * unit
+  const x = (p.w - w - (left - right) * unit) / 2 + pan.x,
+    y = (p.h - h - (top - bottom) * unit) / 2 + pan.y
+  return { unit, w, h, x, y, view: [x, y, w, h].join(' ') }
+}
+
+export function svgContents(p, state, unit, paper = false) {
+  const { view, layer, tool, pending, selection: sel, stats: s, heat, wires, issues, proposals } = state
+  const edit = tool === 'select',
+    isWire = view === 'cabling',
+    isSignal = view === 'coverage'
+  const active = (kind, i) => sel?.kind === kind && sel.index === i
+  const target = (kind, i) => (edit && !paper ? `data-kind="${kind}" data-index="${i}" class="selectable"` : '')
+  const selectedAP = sel?.kind === 'aps',
+    selectedRoom = sel?.kind === 'rooms'
+  const scaled = clamp(unit * (state.compact && !paper ? 0.76 : 1), 0.1, 100)
+  const hint = (kind, i) => (active(kind, i) ? '#4d51ea' : null)
+  const poly = pts(p.outline)
+  const perimeter = `<polygon points="${poly}" fill="none" stroke="#0e8690" stroke-width="${2 * unit}" stroke-dasharray="${6 * unit} ${4 * unit}"/>`
+  let html = `<defs><clipPath id="inside"><polygon points="${poly}"/></clipPath>
+     <pattern id="hash" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M0 10L10 0" stroke="#bc4750" stroke-opacity=".33" stroke-width="2"/></pattern>
+     <pattern id="rack" width="16" height="17" patternUnits="userSpaceOnUse"><path d="M0 0H16V17H0Z" stroke="#678197" stroke-width="1" fill="#c4d5df"/></pattern>
+     </defs>`
+  if (p.demo) html += drawing()
+  else html += `<image width="${p.w}" height="${p.h}" href="${p.image}" preserveAspectRatio="none"/>`
+  if (isSignal && s) {
+    if (layer === 'gaps') {
+      html += `<g clip-path="url(#inside)" fill="#fa665f" opacity=".7">${s.cells
+        .filter((c) => !c.count)
+        .map((c) => `<rect x="${c.x - s.dx / 2}" y="${c.y - s.dy / 2}" width="${s.dx}" height="${s.dy}"/>`)
+        .join('')}</g>`
+    } else
+      html += `<image clip-path="url(#inside)" ${rect(s.frame)} href="${heat}" opacity="${state.opacity}" preserveAspectRatio="none" style="mix-blend-mode:multiply"/>`
+  }
+  if (!p.demo || tool === 'outline') html += perimeter
+  const candidate = (kind, i) =>
+    `data-kind="${kind}" data-index="${i}" class="candidate ${state.rejected?.has(kind + i) ? 'proposal-off' : ''}"`
+  const rack = (r, i, proposal = false) => {
+    const color = proposal ? '#db7205' : hint('racks', i) || '#577389'
+    const count = Math.max(1, Math.min(28, Math.round((Math.max(r.w, r.h) / Math.min(r.w, r.h)) * 3)))
+    const rows = r.h > r.w
+    return `<g ${proposal ? candidate('racks', i) : target('racks', i)} stroke="${color}" stroke-width="${unit * (active('racks', i) ? 2.6 : 1)}" ${proposal ? 'stroke-dasharray="6 3"' : ''}>
+      <rect ${rect(r)} fill="${proposal ? '#f8c151' : p.demo ? '#d8e6eb' : '#8fb9d6'}" fill-opacity="${p.demo ? 0.87 : 0.4}"/>
+      <path stroke-width="${0.7 * scaled}" opacity=".9" d="${rows ? `M${r.x + r.w / 2} ${r.y}v${r.h}` : `M${r.x} ${r.y + r.h / 2}h${r.w}`}
+        ${Array.from({ length: count - 1 }, (_, n) => (rows ? `M${r.x} ${r.y + (r.h * (n + 1)) / count}h${r.w}` : `M${r.x + (r.w * (n + 1)) / count} ${r.y}v${r.h}`)).join(' ')}"/>
+      </g>`
+  }
+  const wall = (w, i, proposal = false) => `<g ${proposal ? candidate('walls', i) : target('walls', i)}>
+      <path d="${line(w.a, w.b)}" stroke="transparent" stroke-width="${14 * unit}"/>
+      <path d="${line(w.a, w.b)}" stroke="${proposal ? '#dc7110' : hint('walls', i) || (p.demo ? '#384f5e' : '#087f86')}" stroke-width="${active('walls', i) ? unit * 5 : p.demo ? 4 : unit * 3}" ${proposal ? 'stroke-dasharray="7 4"' : ''}/></g>`
+  html += p.racks.map((r, i) => rack(r, i)).join('') + p.walls.map((w, i) => wall(w, i)).join('')
+  html += p.omit
+    .map(
+      (r, i) =>
+        `<g ${target('omit', i)}><rect ${rect(r)} fill="#fff" opacity="${r.mountOnly ? 0.06 : 0.5}"/><rect ${rect(r)} fill="url(#hash)" stroke="${hint('omit', i) || '#c54852'}" stroke-width="${2 * unit}"/></g>`,
+    )
+    .join('')
+  if (proposals && p.suggestions) {
+    if (state.useWalls) html += p.suggestions.walls.map((w, i) => wall(w, i, true)).join('')
+    if (state.useRacks) html += p.suggestions.racks.map((r, i) => rack(r, i, true)).join('')
+  }
+  if (tool !== 'route' && (isWire || selectedAP || selectedRoom)) {
+    html += wires
+      .map((wire, i) => {
+        if (!wire) return ''
+        const focus = active('aps', i) || (selectedRoom && p.rooms[sel.index] === wire.room)
+        if (!focus && !isWire) return ''
+        const color = colors[wire.status]
+        return `<g pointer-events="none" opacity="${focus ? 1 : selectedAP || selectedRoom ? 0.38 : 0.86}">
+        <polyline points="${pts(wire.points)}" fill="none" stroke="#fff" stroke-width="${unit * (focus ? 6 : 4)}"/>
+        <polyline points="${pts(wire.points)}" fill="none" stroke="${color}" stroke-linejoin="round" stroke-width="${unit * (focus ? 3 : 2)}" ${wire.manual ? '' : 'stroke-dasharray="' + unit * 6 + ' ' + unit * 3 + '"'} class="${focus ? 'traced' : ''}"/>
+        </g>`
+      })
+      .join('')
+  }
+  if (view !== 'drawing' || state.showPins || sel) {
+    html += p.aps
+      .map((a, i) => {
+        const open = active('aps', i) || (tool === 'route' && state.routeIndex === i),
+          wire = wires[i]
+        const col = isWire ? colors[wire?.status || 'none'] : '#215de2'
+        const name = apLabel(a)
+        const dim = tool === 'route' ? !open : selectedRoom && p.rooms[sel.index] !== wire?.room
+        const warning = issues[i]?.length || wire?.status === 'over'
+        return `<g transform="translate(${a.x} ${a.y}) scale(${scaled})" ${target('aps', i)} aria-label="${name}" ${edit ? 'tabindex="0" role="button"' : ''} opacity="${dim ? 0.45 : 1}">
+        <title>${name} · ${wire ? roomLabel(wire.room) + ' · ' + wire.total.toFixed(1) + ' m' : 'No cable estimate'}</title>
+        <circle r="17" fill="transparent"/>
+        ${open ? `<circle class="pulse" r="17" fill="#2871ee" fill-opacity=".16" stroke="#1e61df" stroke-width="1.5"/>` : ''}
+        <g class="pin"><circle r="11.6" stroke="white" stroke-width="2" fill="${col}"/>
+        <text text-anchor="middle" y="3.7" font-size="10.5" font-weight="750" fill="white">${String(a.id).padStart(2, '0')}</text></g>
+        ${warning ? '<circle cx="9" cy="-9" r="4.5" fill="#f85b35" stroke="#fff" stroke-width="1.5"/>' : a.locked ? '<circle cx="9" cy="-9" r="3.5" fill="#17354a" stroke="#fff"/>' : ''}
+        ${open && wire && tool !== 'route' ? `<g transform="translate(0 -31)"><rect x="-34" y="-10" width="68" height="20" rx="6" fill="#122b42"/><text font-size="11" text-anchor="middle" fill="white" y="4">${wire.total.toFixed(1)} m</text></g>` : ''}
+        </g>`
+      })
+      .join('')
+    html += p.rooms
+      .map(
+        (
+          r,
+          i,
+        ) => `<g transform="translate(${r.x} ${r.y}) scale(${scaled})" ${target('rooms', i)} aria-label="${roomLabel(r)}" ${edit ? 'tabindex="0" role="button"' : ''}>
+      <title>${roomLabel(r)}</title>
+      <g class="pin"><rect x="-13" y="-13" width="26" height="26" rx="6" stroke="${active('rooms', i) ? '#19cbab' : 'white'}" stroke-width="2.2" fill="#182f47"/>
+      <path d="M-6 -6h12v5H-6zM-6 1h12v5H-6z" fill="none" stroke="white" stroke-width="1.3" stroke-linejoin="round"/>
+      <path d="M-4 -3.5h2M-4 3.5h2" stroke="#53edcc" stroke-width="1.6"/></g>
+      <text text-anchor="middle" font-size="10.5" y="26" font-weight="800" style="paint-order:stroke;stroke:#fff;stroke-width:3px" fill="#13263c">${p.rooms.filter((m) => m.id.slice(0, 3) === r.id.slice(0, 3)).length > 1 ? roomLabel(r) : r.id.slice(0, 3)}</text></g>`,
+      )
+      .join('')
+  }
+  if (state.probe && !paper) {
+    const { q, ranked } = state.probe,
+      ap = p.aps[ranked[0].i]
+    html += `<g pointer-events="none" stroke="#152c47" stroke-width="${2 * scaled}">
+    <path d="${line(q, ap)}" stroke-dasharray="${4 * scaled} ${3 * scaled}"/>
+    <circle cx="${q.x}" cy="${q.y}" r="${6 * scaled}" fill="#fff"/><circle cx="${q.x}" cy="${q.y}" r="${scaled}"/></g>`
+  }
+  if (tool === 'route' && pending.length) {
+    html += `<path d="${line(pending.at(-1), p.aps[state.routeIndex])}" fill="none" stroke="#504be4" stroke-width="${unit * 2}" stroke-dasharray="${unit * 5} ${unit * 4}"/>`
+  }
+  if (tool === 'scale' && ['sqft', 'sqm'].includes(state.unit) && pending.length === 2) {
+    html += `<rect ${rect(bounds(pending))} stroke="#514ce1" stroke-width="${2 * unit}" fill="#514ce125"/>`
+  }
+  if (pending.length) {
+    html += `<polyline points="${pts(pending)}" fill="none" stroke-width="${unit * 3}" stroke="#514ce1"/>${pending.map((a, i) => `<circle cx="${a.x}" cy="${a.y}" r="${unit * (i ? 4 : 6)}" stroke="white" stroke-width="${2 * unit}" fill="#514ce1"/>`).join('')}`
+  }
+  return (
+    html +
+    '<path id="rubber" fill="#625df51a" stroke="#504be4" stroke-width="' +
+    2 * unit +
+    '" stroke-dasharray="' +
+    unit * 5 +
+    ' ' +
+    unit * 4 +
+    '"/>'
+  )
+}

@@ -1,0 +1,359 @@
+// Geometry is expressed in drawing pixels. Only confirmed ppm converts it to metres.
+export const models = {
+  'AP-635': { gain: 7, label: 'Indoor · integrated downtilt' },
+  'AP-634': { gain: null, label: 'Indoor · external antenna' },
+  'AP-565EX': { gain: 5.4, label: 'Outdoor · integrated omni' },
+}
+export const materials = {
+  Drywall: 3,
+  Glass: 2,
+  Brick: 10,
+  Concrete: 12,
+  'Light rack': 4,
+  'Stocked rack': 9,
+  'Dense rack': 16,
+}
+export const defaults = {
+  model: 'AP-635',
+  gain: null,
+  power: 13,
+  client: 14,
+  margin: 4,
+  target: -67,
+  height: 6,
+  device: 1.2,
+  exponent: 2.6,
+  spacing: 20,
+  clearance: 2,
+  rackClearance: 0.8,
+  rise: 5,
+  slack: 3,
+  cords: 8,
+}
+export const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+export const clamp = (n, a, b) => Math.max(a, Math.min(b, n))
+export const box = (a, b) => ({
+  x: Math.min(a.x, b.x),
+  y: Math.min(a.y, b.y),
+  w: Math.abs(a.x - b.x),
+  h: Math.abs(a.y - b.y),
+})
+export const rectPoints = ({ x, y, w, h }) => [
+  { x, y },
+  { x: x + w, y },
+  { x: x + w, y: y + h },
+  { x, y: y + h },
+]
+export const bounds = (points) => {
+  const xs = points.map((p) => p.x),
+    ys = points.map((p) => p.y)
+  return box({ x: Math.min(...xs), y: Math.min(...ys) }, { x: Math.max(...xs), y: Math.max(...ys) })
+}
+export const edges = (pts) => pts.map((a, i) => ({ a, b: pts[(i + 1) % pts.length] }))
+export const area = (pts) => Math.abs(edges(pts).reduce((s, { a, b }) => s + a.x * b.y - a.y * b.x, 0) / 2)
+export const inBox = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
+export function inside(p, outline) {
+  let found = false
+  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+    const a = outline[i],
+      b = outline[j]
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) found = !found
+  }
+  return found
+}
+function side(a, b, p) {
+  return (b.x - a.x) * (p.y - a.y) - (p.x - a.x) * (b.y - a.y)
+}
+export function crosses(a, b, line) {
+  const c = line.a,
+    d = line.b
+  return side(a, b, c) > 0 !== side(a, b, d) > 0 && side(c, d, a) > 0 !== side(c, d, b) > 0
+}
+export function validOutline(pts) {
+  if (pts.length < 3 || area(pts) < 1) return false
+  const seg = edges(pts)
+  return !seg.some(
+    ({ a, b }, i) =>
+      distance(a, b) < 0.001 ||
+      seg.some((s, j) => j > i + 1 && !(i === 0 && j === seg.length - 1) && crosses(a, b, s)),
+  )
+}
+export function nearLine(p, { a, b }) {
+  const dx = b.x - a.x,
+    dy = b.y - a.y
+  const t = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1), 0, 1)
+  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy)
+}
+// Slab intersection charges a rack once, even when the ray enters and exits it.
+export function hits(a, b, r) {
+  if (
+    Math.max(a.x, b.x) < r.x ||
+    Math.min(a.x, b.x) > r.x + r.w ||
+    Math.max(a.y, b.y) < r.y ||
+    Math.min(a.y, b.y) > r.y + r.h
+  )
+    return false
+  const dx = b.x - a.x,
+    dy = b.y - a.y
+  if (!dx || !dy) return true
+  const l = (r.x - a.x) / dx,
+    h = (r.x + r.w - a.x) / dx,
+    t = (r.y - a.y) / dy,
+    u = (r.y + r.h - a.y) / dy
+  return Math.max(Math.min(l, h), Math.min(t, u), 0) <= Math.min(Math.max(l, h), Math.max(t, u), 1)
+}
+export function obstruction(p, a, b) {
+  let loss = 0
+  for (const wall of p.walls) if (crosses(a, b, wall)) loss += wall.loss
+  for (const rack of p.racks) if (hits(a, b, rack)) loss += rack.loss
+  return loss
+}
+export function allowed(p, q) {
+  return (
+    inside(q, p.outline) &&
+    !p.omit.some((r) => !r.mountOnly && inBox(q, r)) &&
+    !p.racks.some((r) => inBox(q, r))
+  )
+}
+export function mountIssues(p, q, border = edges(p.outline)) {
+  const notes = [],
+    d = p.cfg.clearance * p.ppm
+  if (!inside(q, p.outline)) notes.push('Outside coverage area')
+  else if (border.some((s) => nearLine(q, s) < d)) notes.push('Near boundary')
+  if (p.omit.some((r) => inBox(q, r))) notes.push('No mounting here')
+  if (p.walls.some((w) => nearLine(q, w) < Math.max(0.01, d))) notes.push('Too close to a wall')
+  if (
+    p.racks.some(
+      (r) =>
+        inBox(q, r) ||
+        distance(q, { x: clamp(q.x, r.x, r.x + r.w), y: clamp(q.y, r.y, r.y + r.h) }) <
+          p.cfg.rackClearance * p.ppm,
+    )
+  )
+    notes.push('Rack clearance')
+  return notes
+}
+export function tooClose(p, a, b) {
+  const min = p.cfg.spacing * 0.65 * p.ppm
+  return distance(a, b) < min && distance(a, b) * 10 ** (Math.min(16, obstruction(p, a, b)) / 30) < min
+}
+export function checkAll(p) {
+  return p.aps.map((ap) => {
+    const issues = mountIssues(p, ap)
+    if (p.aps.some((b) => ap !== b && tooClose(p, ap, b))) issues.push('AP spacing')
+    return issues
+  })
+}
+export function runLengths(m, c) {
+  const link = m + c.rise + c.slack,
+    total = link + c.cords
+  const remaining = Math.min(90 - link, 100 - total)
+  return { path: m, link, total, remaining, status: remaining < -1e-8 ? 'over' : remaining < 5 ? 'near' : 'ok' }
+}
+function route(p, ap, r, manual) {
+  const direct = distance(r, ap) / p.ppm
+  let points
+  if (manual) points = [r, ...ap.via, ap]
+  else {
+    const x = { x: r.x, y: ap.y },
+      y = { x: ap.x, y: r.y }
+    const cost = (b) =>
+      p.racks.filter((rack) => hits(r, b, rack) || hits(b, ap, rack)).length * 2 +
+      p.walls.filter((w) => crosses(r, b, w) || crosses(b, ap, w)).length
+    points = [r, cost(x) < cost(y) ? x : y, ap]
+  }
+  const m = points.slice(1).reduce((s, b, i) => s + distance(points[i], b), 0) / p.ppm
+  const crossing =
+    p.walls.some((w) => points.slice(1).some((b, i) => crosses(points[i], b, w))) ||
+    p.racks.some((rack) => points.slice(1).some((b, i) => hits(points[i], b, rack)))
+  return { room: r, direct, points, manual, crossing, ...runLengths(m, p.cfg) }
+}
+export function cable(p, ap) {
+  if (!p.ppm || !p.rooms.length) return null
+  const fixed = p.rooms.find((r) => r.id === ap.room)
+  if (fixed) return route(p, ap, fixed, Array.isArray(ap.via))
+  // Both right-angle alternatives have the same horizontal length.
+  const length = (r) => Math.abs(ap.x - r.x) + Math.abs(ap.y - r.y)
+  const closest = p.rooms.reduce((best, r) => (length(r) < length(best) ? r : best))
+  return route(p, ap, closest, false)
+}
+export function radio(p) {
+  const c = p.cfg,
+    g = models[c.model].gain ?? c.gain
+  if (!p.ppm || !Number.isFinite(g)) return null
+  // 5.2 GHz log-distance budget. Reciprocal path, weaker direction, isotropic client.
+  const intercept = Math.min(c.power, c.client) + g - c.margin - 46.77
+  const vertical = (c.height - c.device) ** 2
+  const slope = 5 * c.exponent
+  const radius2 = (10 ** ((intercept - c.target) / slope) - vertical) * p.ppm ** 2
+  const predict = (a, b) => {
+    const squared = ((a.x - b.x) ** 2 + (a.y - b.y) ** 2) / p.ppm ** 2 + vertical
+    return intercept - slope * Math.log10(Math.max(1, squared)) - obstruction(p, a, b)
+  }
+  return { predict, radius2 }
+}
+export function grid(p, res = 76) {
+  const frame = bounds(p.outline),
+    nx = Math.max(1, Math.ceil((res * frame.w) / Math.max(frame.w, frame.h))),
+    ny = Math.max(1, Math.ceil((res * frame.h) / Math.max(frame.w, frame.h)))
+  const cells = [],
+    dx = frame.w / nx,
+    dy = frame.h / ny
+  for (let j = 0; j < ny; j++)
+    for (let i = 0; i < nx; i++) {
+      const q = { x: frame.x + (i + 0.5) * dx, y: frame.y + (j + 0.5) * dy, i, j }
+      if (allowed(p, q)) cells.push(q)
+    }
+  return { frame, cells, nx, ny, dx, dy }
+}
+export function survey(p, res = 90) {
+  const rf = radio(p)
+  if (!rf || !p.aps.length) return null
+  const samples = grid(p, res)
+  let primary = 0,
+    secondary = 0
+  for (const q of samples.cells) {
+    let best = -Infinity,
+      count = 0
+    for (const a of p.aps) {
+      // An obstruction can only reduce the unobstructed path. Once a cell is
+      // covered, distant APs cannot contribute to either displayed metric.
+      if (count && (a.x - q.x) ** 2 + (a.y - q.y) ** 2 > rf.radius2) continue
+      const signal = rf.predict(a, q)
+      best = Math.max(best, signal)
+      if (signal >= p.cfg.target) count++
+    }
+    q.db = best
+    q.count = count
+    if (count) primary++
+    if (count >= 2) secondary++
+  }
+  const n = samples.cells.length
+  return n ? { ...samples, n, primary, secondary, gaps: n - primary } : null
+}
+export function percent(n, total) {
+  if (!total) return '—'
+  return n === total ? '100%' : n / total > 0.999 ? '>99.9%' : Number(((100 * n) / total).toFixed(1)) + '%'
+}
+// Add centerlines of parallel rack pairs even if the regular grid misses the aisle.
+// Work in local across/along axes to make horizontal and vertical racks equivalent.
+export function aisleSites(p, step) {
+  const sites = []
+  for (const vertical of [true, false]) {
+    const rows = p.racks
+      .filter((r) => r.h >= r.w === vertical)
+      .map((r) =>
+        vertical
+          ? { lo: r.x, hi: r.x + r.w, start: r.y, end: r.y + r.h }
+          : { lo: r.y, hi: r.y + r.h, start: r.x, end: r.x + r.w },
+      )
+      .sort((a, b) => a.lo - b.lo)
+    for (const a of rows) {
+      const b = rows.find((r) => r.lo > a.hi && Math.min(a.end, r.end) - Math.max(a.start, r.start) > p.ppm)
+      if (!b || b.lo - a.hi > p.ppm * p.cfg.spacing) continue
+      const mid = (a.hi + b.lo) / 2,
+        min = Math.max(a.start, b.start),
+        max = Math.min(a.end, b.end)
+      const n = Math.max(2, Math.ceil((max - min) / step))
+      for (let j = 0; j <= n; j++) {
+        const at = min + (j * (max - min)) / n
+        sites.push(vertical ? { x: mid, y: at } : { x: at, y: mid })
+      }
+    }
+  }
+  return sites
+}
+// Greedy weighted set cover. A hard cable limit prevents proposing unserviceable
+// APs. A second pass removes redundant mounts. Locked APs stay in place.
+export function optimize(p) {
+  const rf = radio(p)
+  if (!rf) throw Error('Confirm the scale and antenna gain first.')
+  const { cells, frame } = grid(p, 78)
+  if (!cells.length) throw Error('No usable floor samples. Check the boundary and exclusions.')
+  const border = edges(p.outline),
+    pinned = p.aps.filter((a) => a.locked)
+  const picked = [...pinned],
+    counts = new Uint16Array(cells.length)
+  const reach = Math.min(rf.radius2, (p.ppm * p.cfg.spacing * 0.87) ** 2)
+  const coverage = (a, limit) => {
+    const values = []
+    for (let i = 0; i < cells.length; i++) {
+      const q = cells[i]
+      if ((q.x - a.x) ** 2 + (q.y - a.y) ** 2 > limit) continue
+      const diff = rf.predict(a, q) - p.cfg.target
+      if (diff >= 0) values.push({ i, weight: 1 + Math.min(diff, 10) * 0.014 })
+    }
+    return values
+  }
+  for (const a of pinned) for (const { i } of coverage(a, rf.radius2)) counts[i]++
+  const step = Math.max((p.ppm * p.cfg.spacing) / 9, Math.max(frame.w, frame.h) / 42)
+  const cols = Math.max(1, Math.ceil(frame.w / step)),
+    rows = Math.max(1, Math.ceil(frame.h / step))
+  let candidates = [],
+    unwired = 0
+  const aisles = aisleSites(p, step)
+  const options = [...aisles]
+  for (let i = 0; i < cols; i++)
+    for (let j = 0; j < rows; j++) {
+      options.push({ x: frame.x + ((i + 0.5) * frame.w) / cols, y: frame.y + ((j + 0.5) * frame.h) / rows })
+    }
+  for (const a of options) {
+    if (
+      mountIssues(p, a, border).length ||
+      pinned.some((b) => tooClose(p, a, b)) ||
+      p.rooms.some((r) => distance(r, a) < p.ppm * 1.5)
+    )
+      continue
+    const wire = cable(p, a)
+    if (wire?.status === 'over') {
+      unwired++
+      continue
+    }
+    const list = coverage(a, reach)
+    if (list.length)
+      candidates.push({ a, list, bias: (wire ? 1 - 0.0005 * wire.total : 1) * (aisles.includes(a) ? 1.04 : 1) })
+  }
+  const selected = []
+  while (candidates.length && picked.length < 160) {
+    let best = null,
+      score = 0
+    for (const c of candidates) {
+      let value = 0,
+        novel = 0
+      for (const { i, weight } of c.list)
+        if (!counts[i]) {
+          value += weight
+          novel++
+        }
+      if (novel && value * c.bias > score) {
+        score = value * c.bias
+        best = c
+      }
+    }
+    if (!best) break
+    picked.push(best.a)
+    selected.push(best)
+    for (const { i } of best.list) counts[i]++
+    candidates = candidates.filter((c) => !tooClose(p, best.a, c.a))
+  }
+  for (let j = selected.length - 1; j >= 0; j--) {
+    const { list } = selected[j]
+    if (list.every(({ i }) => counts[i] > 1)) {
+      for (const { i } of list) counts[i]--
+      selected.splice(j, 1)
+    }
+  }
+  const used = new Set(pinned.map((a) => a.id))
+  let next = 1
+  const aps = [
+    ...pinned,
+    ...selected
+      .map((s) => s.a)
+      .sort((a, b) => Math.round(a.y / step) - Math.round(b.y / step) || a.x - b.x)
+      .map((a) => {
+        while (used.has(next)) next++
+        return { ...a, id: next++ }
+      }),
+  ]
+  return { aps, unwired }
+}
