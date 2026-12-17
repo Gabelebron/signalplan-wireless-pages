@@ -1,0 +1,11 @@
+Local OCR uses the following unmodified packages distributed through npm.
+
+Tesseract.js 6.0.1 and tesseract.js-core 6.1.2
+https://github.com/naptha/tesseract.js
+https://github.com/naptha/tesseract.js-core
+Apache License 2.0. See LICENSE.md and the bundled JavaScript license notices.
+
+English recognition model from @tesseract.js-data/eng 1.0.0, 4.0.0_best_int.
+https://github.com/naptha/tessdata
+https://github.com/tesseract-ocr/tessdata_fast
+English language data for Tesseract. See LICENSE.md for Apache 2.0 terms.

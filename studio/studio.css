@@ -1602,6 +1602,95 @@ summary {
     animation: none !important;
   }
 }
+.evidence {
+  margin-top: 12px;
+  border: 1px solid #c4daf8;
+  border-radius: 14px;
+  background: linear-gradient(140deg, #f4f9ff, #edf5ff);
+  padding: 13px;
+  animation: enter 0.25s ease both;
+}
+.evidence .captionRow {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: #1954bc;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+.evidence strong {
+  display: block;
+  font-size: 21px;
+  letter-spacing: -0.04em;
+  margin: 5px 0 0;
+}
+.evidence p {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #435c78;
+  margin: 8px 0 0;
+}
+.refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 8px;
+  max-height: 158px;
+  overflow: auto;
+}
+.ref {
+  min-height: 30px;
+  background: white;
+  padding: 4px 7px;
+  font-size: 12px;
+  gap: 6px;
+  border-color: #ccdcf6;
+}
+.ref b {
+  border-radius: 50%;
+  background: #1d56d9;
+  min-width: 17px;
+  line-height: 17px;
+  text-align: center;
+  font-size: 10px;
+  color: white;
+}
+.ref small {
+  font-size: 9px;
+}
+.ref.outlier b {
+  background: #b7500a;
+}
+.ref.active,
+.ref:hover {
+  box-shadow: inset 0 0 0 1.5px #1954bc;
+  color: #134cc1;
+}
+button.ai {
+  background: linear-gradient(115deg, #2448bb, #6847c5);
+  color: white;
+  border: none;
+}
+button.ai:hover {
+  filter: brightness(1.1);
+}
+.readPlan {
+  margin: 8px 0;
+}
+.aiSetup {
+  line-height: 1.55;
+  font-size: 13px;
+}
+.aiSetup a {
+  color: #1452c7;
+}
+.aiSetup input {
+  width: 100%;
+  letter-spacing: 0.32em;
+  font-variant-numeric: tabular-nums;
+  padding: 12px;
+}
 @media print {
   @page {
     size: landscape;

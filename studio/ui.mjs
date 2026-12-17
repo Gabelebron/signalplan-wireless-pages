@@ -3,6 +3,7 @@ import { models, materials, percent, area, bounds, distance } from './engine.mjs
 import { limits } from './imports.mjs'
 import { roomLabel, apLabel } from './map.mjs'
 import { ft, inFeet, squareFeet } from './units.mjs'
+import { scaleEvidence } from './dimensions.mjs'
 
 export const esc = (s) =>
   String(s ?? '').replace(
@@ -315,7 +316,8 @@ function drawingPanel(p, s) {
         'Map scale',
         row('Drawing', sizeText(p)) +
           row('Source', esc(p.source)) +
-          btn('tool:scale', 'Ruler', 'Set scale', 'wide'),
+          btn('tool:scale', 'Ruler', 'Set scale', 'wide') +
+          (p.image ? btn('ai', 'Sparkles', 'Analyze with OpenAI', 'wide ai') : ''),
       ) +
         sect(
           'Plan features',
@@ -353,6 +355,39 @@ function drawingPanel(p, s) {
     foot(auto(p, s))
   )
 }
+function scaleCard(p, s) {
+  const ev = scaleEvidence(p)
+  if (!ev) return ''
+  const { refs, group, ppm, conflict, blocked } = ev
+  const size = sizeText({ ...p, ppm })
+  const multiple = group.length > 1
+  const match = multiple ? `${group.length} matching dimensions` : 'Single dimension'
+  const status = conflict ? 'Conflicting scales' : match
+  const details = conflict
+    ? 'Check the highlighted lines. Choose a reliable dimension below or use a known length.'
+    : blocked
+      ? 'NTS or mixed scale. Select a length above to check its endpoints. Verify this estimate on site.'
+      : ev.auto
+        ? 'Matched PDF labels to dimension lines. Check the boundary before planning.'
+        : 'Check both ends of the highlighted lines before using this estimate.'
+  const controls = refs
+    .map((r, i) =>
+      btn(
+        'reference:' + i,
+        '',
+        `<b>${i + 1}</b>${esc(r.label)}<small>${r.origin}</small>`,
+        'ref' + (s.refIndex === i ? ' active' : '') + (group.includes(r) ? '' : ' outlier'),
+      ),
+    )
+    .join('')
+  return `<div class="evidence"><div class="captionRow">${icon('ScanSearch', 16)}${p.planPanel ? 'Floor plan isolated' : 'Dimension check'}</div>
+  <h3>${status}</h3>${conflict && !multiple ? '' : `<strong>${size}</strong><small>Estimated boundary</small>`}
+  ${multiple ? `<p>${(ev.spread * 100).toFixed(1)}% spread across ${group.length} readings</p>` : ''}
+  <div class="refs">${controls}</div>
+  ${s.refIndex != null && refs[s.refIndex] ? btn('allRefs', 'Maximize', 'Show all dimensions', 'link') : ''}
+  <p>${details}</p>${!conflict ? primary('adoptScale', p.ppm ? 'Use detected scale' : 'Use estimated scale', 'Check') : ''}
+  ${conflict && s.refIndex != null && refs[s.refIndex] ? primary('singleScale', 'Use only ' + esc(refs[s.refIndex].label), 'Ruler') : ''}</div>`
+}
 function scalePanel(p, s) {
   const hint = p.scaleHint,
     d = s.pending.length === 2 ? distance(...s.pending) : 0
@@ -365,23 +400,37 @@ function scalePanel(p, s) {
     s.unit || 'ft',
   )
   return (
-    head('Set scale') +
+    head('Scale & dimensions') +
     content(
-      sect(
-        'Drawing scale',
-        (p.ppm ? row('Current size', sizeText(p)) + row('Source', esc(p.source)) : '') +
-          (hint?.ratio
-            ? note(
-                `PDF scale 1:${hint.ratio} · estimated width ${ft(width / hint.ppm)}. Verify the original sheet size and view.`,
-              ) + primary('useHint', 'Use printed scale', 'Check')
-            : note(esc(hint?.warning || 'Use a known width, distance or room area.'))) +
-          (hint
-            ? `<details><summary>Enter a sheet scale</summary>${num('ratio', 'PDF scale denominator', '', '1 : n', 1, 100000)}${btn('ratio', 'Check', 'Use ratio', 'wide')}</details>`
-            : ''),
-      ) +
+      scaleCard(p, s) +
+        (p.ppm && p.suggestions?.ai ? primary('keepScale', 'Keep scale & review features', 'Check') : '') +
+        (p.image
+          ? `<div class="readPlan">${btn('ai', 'Sparkles', 'Analyze with OpenAI', 'wide ai')}
+      ${btn('ocr', 'ScanSearch', 'Read labels on this device', 'wide')}
+      <p class="muted">${s.readNote ? esc(s.readNote) : 'Use local scanning for images. AI can also suggest walls, racks and labeled closets.'}</p></div>`
+          : '') +
+        (p.scaleHint?.ratio || p.ppm || !p.references?.length
+          ? sect(
+              'Drawing scale',
+              (p.ppm ? row('Current size', sizeText(p)) + row('Source', esc(p.source)) : '') +
+                (hint?.ratio
+                  ? note(
+                      `PDF scale 1:${hint.ratio} · estimated width ${ft(width / hint.ppm)}. Verify the original sheet size and view.`,
+                    ) + primary('useHint', 'Use printed scale', 'Check')
+                  : p.references?.length
+                    ? ''
+                    : note(esc(hint?.warning || 'Use a known width, distance or room area.'))) +
+                (hint
+                  ? `<details><summary>Enter a sheet scale</summary>${num('ratio', 'PDF scale denominator', '', '1 : n', 1, 100000)}${btn('ratio', 'Check', 'Use ratio', 'wide')}</details>`
+                  : ''),
+            )
+          : '') +
         sect(
           isArea ? 'Known area' : d ? 'Known distance' : 'Quick reference',
-          `<p class="muted">${isArea ? (d ? 'Enter the area of that rectangle.' : 'Click opposite corners of a rectangular room, or use the whole outlined area.') : d ? 'Enter the actual distance between your two marks.' : s.pending.length ? 'Click the second point on the drawing.' : 'Enter the real width of the dotted boundary, or click two points on any known dimension.'}</p>
+          (p.dimensionLabels?.length && !isArea
+            ? `<details><summary>Use a printed length</summary><p class="muted">Choose a label, then mark its two endpoints.</p><div class="refs">${p.dimensionLabels.map((t, i) => btn('knownLabel:' + i, '', esc(t), 'ref')).join('')}</div></details>`
+            : '') +
+            `<p class="muted">${isArea ? (d ? 'Enter the area of that rectangle.' : 'Click opposite corners of a rectangular room, or use the whole outlined area.') : d ? 'Enter the actual distance between your two marks.' : s.pending.length ? 'Click the second point on the drawing.' : 'Enter the real width of the dotted boundary, or click two points on any known dimension.'}</p>
     <div class="pair">${num('known', isArea ? (d ? 'Room area' : 'Outlined area') : d ? 'Distance' : 'Boundary width', s.known || '', '', 0.001, 10000000)}${unit}</div>` +
             primary(
               'measure',
@@ -401,25 +450,54 @@ function scalePanel(p, s) {
 }
 function detections(p, s) {
   const a = p.suggestions,
-    left = (k) => a[k].filter((_, i) => !s.rejected.has(k + i)).length
+    left = (k) => (a[k] || []).filter((_, i) => !s.rejected.has(k + i)).length
   const toggle = (key, title) =>
     `<label class="tick"><input type="checkbox" id="${key}" ${s[key] ? 'checked' : ''}>${title}</label>`
   return (
     head('Review drawing') +
     content(
-      sect(
-        'Suggested features',
-        note(
-          'Click an orange suggestion to exclude it. Click again to restore. Borders and text can look like walls.',
-        ) +
-          toggle('useWalls', left('walls') + ' walls · Drywall, 3 dB') +
-          toggle('useRacks', left('racks') + ' racks · Stocked, 9 dB') +
-          `<p class="muted">Apply the marks you want, then select any of them to change the loss or remove it.</p>` +
-          btn('tool:outline', 'Pentagon', 'Trace coverage area', 'wide') +
-          btn('skipDetect', 'X', 'Skip suggestions', 'wide'),
-      ),
+      (p.references?.length
+        ? `<div class="evidence"><div class="captionRow">${icon('Ruler', 15)}${esc(p.source)}</div><strong>${sizeText(p)}</strong>${btn('tool:scale', '', 'Review measurements', 'link')}</div>`
+        : '') +
+        sect(
+          a.ai ? 'OpenAI suggestions' : 'Suggested features',
+          note(
+            'Click an orange suggestion to exclude it. Click again to restore. Borders and text can look like walls.',
+          ) +
+            toggle(
+              'useWalls',
+              left('walls') + (left('walls') === 1 ? ' wall' : ' walls') + ' · Drywall, 3 dB',
+            ) +
+            toggle(
+              'useRacks',
+              left('racks') + (left('racks') === 1 ? ' rack' : ' racks') + ' · Stocked, 9 dB',
+            ) +
+            (a.boundary ? toggle('useBoundary', 'Proposed floor boundary') : '') +
+            (a.rooms?.length
+              ? toggle(
+                  'useRooms',
+                  left('rooms') + ' labeled MDF / IDF ' + (left('rooms') === 1 ? 'location' : 'locations'),
+                )
+              : '') +
+            (!p.rooms.length && !a.rooms?.length
+              ? note('No confirmed closet. Mark an MDF or IDF to calculate cable runs.')
+              : '') +
+            `<p class="muted">Apply the marks you want, then select any of them to change the loss or remove it.</p>` +
+            btn('tool:outline', 'Pentagon', 'Trace coverage area', 'wide') +
+            btn('skipDetect', 'X', 'Skip suggestions', 'wide'),
+        ),
     ) +
-    foot(primary('acceptDetect', 'Apply suggestions', 'Check'))
+    foot(
+      primary(
+        'acceptDetect',
+        p.ppm && (p.rooms.length || (s.useRooms && left('rooms')))
+          ? 'Apply & preview APs'
+          : p.ppm
+            ? 'Apply & place MDF'
+            : 'Apply suggestions',
+        'Check',
+      ),
+    )
   )
 }
 const mountOption = (checked) =>

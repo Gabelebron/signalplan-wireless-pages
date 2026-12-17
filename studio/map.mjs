@@ -1,6 +1,7 @@
 import { bounds, clamp, rectPoints, edges } from './engine.mjs'
 import { drawing } from './sample.mjs'
 import { ft } from './units.mjs'
+import { scaleEvidence } from './dimensions.mjs'
 
 export const colors = { ok: '#07877d', over: '#dc3546', near: '#c26c05', none: '#6e7b91' }
 export const roomLabel = (r) => r.id.replace(/(\d+)$/, (_, n) => ' ' + n.padStart(2, '0'))
@@ -104,6 +105,15 @@ export function svgContents(p, state, unit, paper = false) {
   if (proposals && p.suggestions) {
     if (state.useWalls) html += p.suggestions.walls.map((w, i) => wall(w, i, true)).join('')
     if (state.useRacks) html += p.suggestions.racks.map((r, i) => rack(r, i, true)).join('')
+    if (state.useBoundary && p.suggestions.boundary)
+      html += `<polygon points="${pts(p.suggestions.boundary)}" fill="none" stroke="#e16c0e" stroke-width="${3 * unit}" stroke-dasharray="${8 * unit} ${3 * unit}"/>`
+    if (state.useRooms)
+      html += (p.suggestions.rooms || [])
+        .map(
+          (r, i) =>
+            `<g ${candidate('rooms', i)} transform="translate(${r.x} ${r.y}) scale(${unit})"><rect x="-20" y="-12" width="40" height="24" rx="6" fill="#b84d00" stroke="white" stroke-width="2"/><text text-anchor="middle" fill="white" font-weight="700" font-size="11" y="4">${r.kind}</text></g>`,
+        )
+        .join('')
   }
   if (tool !== 'route' && (isWire || selectedAP || selectedRoom)) {
     html += wires
@@ -162,6 +172,20 @@ export function svgContents(p, state, unit, paper = false) {
   }
   if (tool === 'route' && pending.length) {
     html += `<path d="${line(pending.at(-1), p.aps[state.routeIndex])}" fill="none" stroke="#504be4" stroke-width="${unit * 2}" stroke-dasharray="${unit * 5} ${unit * 4}"/>`
+  }
+  if (tool === 'scale' && !paper && !pending.length && p.references?.length) {
+    const evidence = scaleEvidence(p)
+    html += evidence.refs
+      .map((r, i) => {
+        if (state.refIndex != null && i !== state.refIndex) return ''
+        const center = { x: (r.a.x + r.b.x) / 2, y: (r.a.y + r.b.y) / 2 }
+        const color = evidence.group.includes(r) ? '#1d56d9' : '#b7500a'
+        const vertical = Math.abs(r.b.y - r.a.y) > Math.abs(r.b.x - r.a.x)
+        return `<g pointer-events="none"><path d="${line(r.a, r.b)}" stroke="white" stroke-width="${5 * unit}"/><path d="${line(r.a, r.b)}" stroke="${color}" stroke-width="${2 * unit}"/>
+      ${[r.a, r.b].map((q) => `<circle cx="${q.x}" cy="${q.y}" r="${4 * unit}" fill="white" stroke="${color}" stroke-width="${2 * unit}"/>`).join('')}
+      <g transform="translate(${center.x + (vertical ? 15 * unit : 0)} ${center.y + (vertical ? 0 : 16 * unit)}) scale(${unit})"><circle r="10" stroke="white" stroke-width="1.5" fill="${color}"/><text text-anchor="middle" y="3.7" font-size="11" font-weight="700" fill="white">${i + 1}</text></g></g>`
+      })
+      .join('')
   }
   if (tool === 'scale' && ['sqft', 'sqm'].includes(state.unit) && pending.length === 2) {
     html += `<rect ${rect(bounds(pending))} stroke="#514ce1" stroke-width="${2 * unit}" fill="#514ce125"/>`

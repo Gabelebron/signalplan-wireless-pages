@@ -1,4 +1,6 @@
 import { bounds, clamp, rectPoints, defaults, materials, models, validOutline, distance } from './engine.mjs'
+import { analyzeSheet, applyDrawingEvidence, sheetFeatures } from './sheet.mjs'
+import { parseLength } from './dimensions.mjs'
 
 export const makePlan = (name, w, h) => ({
   version: 1,
@@ -241,9 +243,10 @@ export async function openPdf(file) {
   return pdf.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise
 }
 export async function mapFile(file, doc, pageNumber = 1) {
-  const canvas = document.createElement('canvas'),
+  let canvas = document.createElement('canvas'),
     ctx = canvas.getContext('2d', { alpha: false })
-  let scale = null
+  let scale = null,
+    sheet
   if (doc) {
     const page = await doc.getPage(pageNumber),
       base = page.getViewport({ scale: 1 })
@@ -255,6 +258,8 @@ export async function mapFile(file, doc, pageNumber = 1) {
     const content = await page.getTextContent()
     scale = scaleFromText(content.items.map((t) => t.str).join(' '), ratio)
     scale.pxPerPoint = ratio
+    sheet = analyzeSheet(canvas, content.items, viewport)
+    canvas = sheet.canvas
     page.cleanup()
   } else {
     const bitmap = await createImageBitmap(file)
@@ -274,7 +279,8 @@ export async function mapFile(file, doc, pageNumber = 1) {
   )
   p.image = canvas.toDataURL('image/jpeg', 0.94)
   p.scaleHint = scale
-  p.suggestions = scan(canvas)
+  if (sheet) applyDrawingEvidence(p, sheet)
+  p.suggestions = sheetFeatures(canvas, scan(canvas), p.references || [], sheet?.marks)
   if (p.suggestions.outline) p.outline = p.suggestions.outline
   return p
 }
@@ -349,9 +355,26 @@ export function validate(p) {
       range(p.scaleHint.pxPerPoint, 0.00001, 1e6) && (!p.scaleHint.ratio || range(p.scaleHint.ratio, 1, 1e5)),
     )
   if (p.notice !== undefined) assert(typeof p.notice === 'string' && p.notice.length <= 600)
+  if (p.references)
+    list(
+      p.references,
+      32,
+      (r) =>
+        point(r.a) &&
+        point(r.b) &&
+        distance(r.a, r.b) > 0 &&
+        parseLength(r.label) > 0 &&
+        ['PDF', 'OCR', 'AI'].includes(r.origin),
+    )
+  if (p.dimensionLabels) list(p.dimensionLabels, 40, (t) => parseLength(t) > 0)
   if (p.suggestions) {
     list(p.suggestions.walls, 80, (q) => point(q.a) && point(q.b) && barrier(q))
     list(p.suggestions.racks, 60, (q) => rect(q) && barrier(q))
+    if (p.suggestions.rooms) list(p.suggestions.rooms, 15, (r) => point(r) && ['MDF', 'IDF'].includes(r.kind))
+    if (p.suggestions.boundary) {
+      list(p.suggestions.boundary, 60, point)
+      assert(validOutline(p.suggestions.boundary))
+    }
   }
   return p
 }

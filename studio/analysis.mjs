@@ -1,0 +1,188 @@
+import { distance, box, validOutline, area, inside } from './engine.mjs'
+import { parseLength, uniqueReferences, drawingMask, readDimensions } from './dimensions.mjs'
+
+const bridge = 'http://127.0.0.1:8765/'
+let session
+export const paired = () => Boolean(session)
+export const disconnect = () => {
+  session = null
+}
+export async function connect(code) {
+  if (!/^\d{8}$/.test(code))
+    throw Error('Enter the eight digits shown in the local helper. Never enter an API key here.')
+  const result = await send('pair', code, {})
+  if (!/^[0-9a-f]{64}$/.test(result.session)) throw Error('Could not pair with the helper.')
+  session = result.session
+}
+async function send(path, token, data, signal) {
+  let res
+  try {
+    res = await fetch(bridge + path, {
+      method: 'POST',
+      redirect: 'error',
+      credentials: 'omit',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+      signal: signal || AbortSignal.timeout(8500),
+    })
+  } catch {
+    if (signal?.aborted) throw Error('Analysis canceled.')
+    throw Error(
+      'Start the local helper on this computer. Check that this browser allows SignalPlan to connect to the helper on 127.0.0.1.',
+    )
+  }
+  if (res.status === 401) disconnect()
+  const json = await res.json()
+  if (!res.ok) throw Error(typeof json.error === 'string' ? json.error : 'Analysis failed.')
+  return json
+}
+export async function readAI(p, signal) {
+  if (!session) throw Error('Connect the local helper first.')
+  return observations(p, await send('read', session, { image: p.image }, signal))
+}
+
+// Decode untrusted model output into bounded drawing primitives. Persist no model text except parsed lengths.
+export function observations(p, raw) {
+  const valid = (n) => Number.isFinite(n) && n >= 0 && n <= 1000
+  const point = (q) => (valid(q?.x) && valid(q?.y) ? { x: (p.w * q.x) / 1000, y: (p.h * q.y) / 1000 } : null)
+  const list = (items, n) => (Array.isArray(items) ? items.slice(0, n) : [])
+  const segments = (items, n) =>
+    list(items, n)
+      .map((t) => ({ a: point(t?.a), b: point(t?.b), label: t?.label }))
+      .filter((t) => t.a && t.b && distance(t.a, t.b) > Math.max(p.w, p.h) * 0.012)
+  const refs = segments(raw?.dimensions, 16)
+    .filter(
+      (t) =>
+        parseLength(t.label) &&
+        Math.min(Math.abs(t.a.x - t.b.x), Math.abs(t.a.y - t.b.y)) < 0.08 * distance(t.a, t.b),
+    )
+    .map((t) => ({ ...t, origin: 'AI' }))
+  const suggestions = { ai: true, walls: [], racks: [], rooms: [] }
+  const contour = list(raw?.boundary, 60).map(point)
+  if (contour.length > 3 && contour[0] && contour.at(-1) && distance(contour[0], contour.at(-1)) < 1)
+    contour.pop()
+  if (
+    contour.every(Boolean) &&
+    validOutline(contour) &&
+    area(contour) > 0.025 * p.w * p.h &&
+    !p.aps.length &&
+    !p.rooms.length &&
+    !p.racks.length &&
+    !p.walls.length
+  )
+    suggestions.boundary = contour
+  const delta = 0.005 * Math.max(p.w, p.h)
+  for (const { a, b } of segments(raw?.walls, 50)) {
+    if (
+      [...p.walls, ...suggestions.walls].some(
+        (o) => Math.min(distance(a, o.a) + distance(b, o.b), distance(a, o.b) + distance(b, o.a)) < delta * 2,
+      )
+    )
+      continue
+    suggestions.walls.push({ a, b, material: 'Drywall', loss: 3 })
+  }
+  for (const { a, b } of segments(raw?.racks, 45)) {
+    const r = box(a, b)
+    if (Math.min(r.w, r.h) < 2 || r.w * r.h > 0.25 * p.w * p.h) continue
+    if (
+      [...p.racks, ...suggestions.racks].some(
+        (o) => distance(r, o) < delta && Math.abs(r.w - o.w) + Math.abs(r.h - o.h) < delta * 2,
+      )
+    )
+      continue
+    suggestions.racks.push({ ...r, material: 'Stocked rack', loss: 9 })
+  }
+  for (const c of list(raw?.closets, 12)) {
+    const q = point(c?.position)
+    if (!q || !['MDF', 'IDF'].includes(c.kind) || !inside(q, suggestions.boundary || p.outline)) continue
+    if ([...p.rooms, ...suggestions.rooms].some((o) => distance(o, q) < delta * 3)) continue
+    suggestions.rooms.push({ ...q, kind: c.kind })
+  }
+  return { references: uniqueReferences(refs), variableScale: raw?.variableScale === true, suggestions }
+}
+
+async function recognize(source, progress, signal) {
+  const { default: OCR } = await import('./ocr/tesseract.esm.min.js')
+  const asset = (file) => new URL('./studio/ocr/' + file, document.baseURI).href
+  const worker = await OCR.createWorker('eng', 1, {
+    workerPath: asset('worker.min.js'),
+    corePath: asset('tesseract-core-lstm.wasm.js'),
+    langPath: asset(''),
+    workerBlobURL: false,
+  })
+  const labels = []
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: OCR.PSM.SPARSE_TEXT })
+    for (const rotated of [false, true]) {
+      if (signal.aborted) break
+      progress(rotated ? 'Checking vertical labels…' : 'Reading distances on this device…')
+      let canvas = source
+      if (rotated) {
+        canvas = document.createElement('canvas')
+        canvas.width = source.height
+        canvas.height = source.width
+        const ctx = canvas.getContext('2d')
+        ctx.setTransform(0, 1, -1, 0, source.height, 0)
+        ctx.drawImage(source, 0, 0)
+      }
+      const { data } = await worker.recognize(canvas, {}, { blocks: true, text: true })
+      for (const block of data.blocks || [])
+        for (const paragraph of block.paragraphs || [])
+          for (const line of paragraph.lines || []) {
+            const words = line.words || []
+            for (let i = 0; i < words.length; i++) {
+              let found
+              for (let n = 1; n <= 4 && i + n <= words.length; n++) {
+                const group = words.slice(i, i + n),
+                  label = group
+                    .map((w) => w.text)
+                    .join(' ')
+                    .trim()
+                if (!parseLength(label) || group.some((w) => w.confidence < 45)) continue
+                const left = group[0].bbox.x0,
+                  right = group.at(-1).bbox.x1
+                const top = Math.min(...group.map((w) => w.bbox.y0)),
+                  bottom = Math.max(...group.map((w) => w.bbox.y1))
+                const x = (left + right) / 2,
+                  y = (top + bottom) / 2
+                found = {
+                  label,
+                  x: rotated ? y : x,
+                  y: rotated ? source.height - x : y,
+                  h: (bottom - top) * 1.25,
+                  w: right - left,
+                  vertical: rotated,
+                }
+              }
+              if (found) labels.push(found)
+            }
+          }
+    }
+  } finally {
+    await worker.terminate()
+  }
+  return labels
+}
+export async function readLocal(p, progress, signal) {
+  const img = new Image()
+  img.src = p.image
+  await img.decode()
+  const canvas = document.createElement('canvas')
+  const factor = Math.min(1, 3200 / Math.max(p.w, p.h))
+  canvas.width = Math.round(p.w * factor)
+  canvas.height = Math.round(p.h * factor)
+  const ctx = canvas.getContext('2d')
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+  const raster = drawingMask(ctx.getImageData(0, 0, canvas.width, canvas.height))
+  const labels = await recognize(canvas, progress, signal)
+  if (signal.aborted) return null
+  const references = readDimensions(raster, labels, 'OCR')
+  for (const r of references)
+    for (const q of [r.a, r.b]) {
+      q.x /= factor
+      q.y /= factor
+    }
+  return { references, labels: [...new Set(labels.map((t) => t.label))].slice(0, 30) }
+}

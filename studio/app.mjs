@@ -22,6 +22,9 @@ import { sample } from './sample.mjs'
 import { fitBox, svgContents, heatImage, apLabel, roomLabel } from './map.mjs'
 import { panel, top, bars, esc, btn, tiny, note, head, icon, row, num, toolDefs } from './ui.mjs'
 import { inFeet, fromFeet } from './units.mjs'
+import { scaleEvidence, parseLength, uniqueReferences } from './dimensions.mjs'
+import { omitDimensionLines } from './sheet.mjs'
+import { paired, connect, disconnect, readAI, readLocal } from './analysis.mjs'
 import { download, report, csv, save, load, list, remove } from './storage.mjs'
 
 const $ = (key) => document.getElementById(key)
@@ -114,6 +117,8 @@ async function persist() {
   $('top').innerHTML = top(p, s)
 }
 function reset() {
+  s.refIndex = null
+  s.readNote = ''
   s.pending = []
   s.probe = null
   s.selection = null
@@ -131,13 +136,27 @@ function home() {
 function fit() {
   s.zoom = 1
   s.pan = { x: 0, y: 0 }
+  s.refIndex = null
+}
+function fitPlan(showScale = false) {
+  fit()
+  if (!p.planPanel) return
+  const refs = showScale ? (p.references || []).flatMap((r) => [r.a, r.b]) : []
+  const b = bounds([...p.outline, ...refs]),
+    target = fitBox(p, stage, 1, s.pan)
+  const rect = stage.getBoundingClientRect()
+  const w = rect.width - (rect.width < 660 ? 30 : 120),
+    h = rect.height - 160
+  s.zoom = clamp(0.88 * Math.min((w * target.unit) / b.w, (h * target.unit) / b.h), 1, 6)
+  const newBox = fitBox(p, stage, s.zoom, s.pan)
+  s.pan = { x: b.x + b.w / 2 - p.w / 2, y: b.y + b.h / 2 - p.h / 2 + 8 * newBox.unit }
 }
 function openPlan(plan, fresh = false, slug = null, rememberSelection = true) {
   serial++
   s.original = slug
   p = plan
   reset()
-  fit()
+  fitPlan(!p.ppm)
   history = []
   future = []
   s.layer = 'all'
@@ -146,7 +165,7 @@ function openPlan(plan, fresh = false, slug = null, rememberSelection = true) {
   if (!p.ppm) {
     s.view = 'drawing'
     s.tool = 'scale'
-  }
+  } else if (fresh && p.source?.startsWith('PDF dimensions') && p.suggestions) afterScale()
   s.saved = slug ? 'Shared original' : fresh ? 'Saving…' : p.demo ? 'Local sample' : 'Saved locally'
   if (fresh) persist()
   else if (rememberSelection)
@@ -194,11 +213,13 @@ function paint() {
   map.dataset.tool = s.tool
   const hints = {
     scale:
-      s.pending.length === 2
-        ? 'Enter the distance in the side panel'
-        : s.pending.length
-          ? 'Click the second reference point'
-          : 'Click two points or enter the outlined width',
+      !s.pending.length && p.references?.length
+        ? ''
+        : s.pending.length === 2
+          ? 'Enter the distance in the side panel'
+          : s.pending.length
+            ? 'Click the second reference point'
+            : 'Click two points or enter the outlined width',
     outline: 'Click corners · Select the first point to close',
     walls: s.pending.length ? 'Click the wall end' : 'Click the start of a wall',
     racks: s.pending.length ? 'Click the opposite corner' : 'Click one corner of a rack',
@@ -231,6 +252,7 @@ function render(changed = false, keep = false) {
 function setTool(id) {
   reset()
   s.tool = id
+  if (id === 'scale') fitPlan(true)
   s.mountOnly = false
   if (['racks', 'omit', 'walls', 'outline', 'scale'].includes(id)) s.view = 'drawing'
   if (['MDF', 'IDF'].includes(id)) s.view = 'cabling'
@@ -252,10 +274,18 @@ function suggestions() {
   s.rejected.clear()
   s.useWalls = p.walls.length === 0 && p.suggestions.walls.length <= 32
   s.useRacks = p.racks.length === 0
+  s.useRooms = !!p.suggestions.rooms?.length && !p.rooms.length
+  s.useBoundary = !!p.suggestions.boundary
 }
 function afterScale() {
   reset()
-  if (p.suggestions && (p.suggestions.walls.length || p.suggestions.racks.length)) {
+  if (
+    p.suggestions &&
+    (p.suggestions.walls.length ||
+      p.suggestions.racks.length ||
+      p.suggestions.rooms?.length ||
+      p.suggestions.boundary)
+  ) {
     suggestions()
   } else if (!p.rooms.length) {
     s.view = 'cabling'
@@ -268,6 +298,7 @@ function setScale(ppm, source) {
   change(() => {
     p.ppm = ppm
     p.source = source
+    fitPlan()
     afterScale()
   })
   notify('Scale applied. Distances updated.')
@@ -376,6 +407,7 @@ async function autoPlan() {
   const stats = survey({ ...p, aps: preview })
   const before = s.stats
   const over = preview.filter((a) => cable(p, a)?.status === 'over').length
+  const lengths = preview.map((a) => cable(p, a)?.total).filter(Number.isFinite)
   dialog(
     'Review proposed layout',
     `<p>${preview.length} Aruba ${p.cfg.model} access points · ${preview.filter((a) => a.locked).length} pinned</p>` +
@@ -386,6 +418,13 @@ async function autoPlan() {
           (stats ? percent(stats.primary, stats.n) : '—'),
       ) +
       row('Gap samples', (before ? before.gaps + ' → ' : '') + (stats ? stats.gaps : '—')) +
+      (lengths.length
+        ? row('Longest estimated channel', inFeet(Math.max(...lengths), 1) + ' ft') +
+          row(
+            'Total including patch cords',
+            Math.ceil(inFeet(lengths.reduce((a, b) => a + b, 0))).toLocaleString('en-US') + ' ft',
+          )
+        : '') +
       (!p.rooms.length
         ? note('No equipment room marked. Copper reach is unchecked.', 'warn')
         : over
@@ -482,7 +521,9 @@ function importing() {
   dialog(
     'Import floor plan',
     `<button class="dropzone" data-act="choose">${icon('ImagePlus', 32)}<strong>Choose a file or drop it here</strong><span>PDF, PNG, JPG, WebP or SignalPlan JSON</span></button>` +
-      note('This creates a new local draft. PDFs with a single printed scale can skip manual measurement.') +
+      note(
+        'PDF dimensions are checked on this device. For scans, use local text recognition or choose OpenAI analysis after import.',
+      ) +
       menu('shared', 'FolderInput', 'Copy a shared floor', 'Open a local copy from the original workspace'),
   )
 }
@@ -515,19 +556,115 @@ async function sheet(n) {
   const doc = pdf
   pdf = null
   try {
-    openPlan(await mapFile(file, doc, n), true)
+    const result = await mapFile(file, doc, n)
+    openPlan(result, true)
+    if (result.references?.length)
+      notify(
+        result.ppm
+          ? 'Matched PDF dimensions. Check the proposed layout.'
+          : 'Found printed dimensions. Review the highlighted measurements.',
+      )
+    else if (!result.scaleHint?.ratio && !result.dimensionLabels?.length) await analyzePlan(false)
   } finally {
     await doc?.loadingTask.destroy()
+  }
+}
+let activeScan
+function aiDialog(message = '') {
+  const setup = `<p>The helper keeps your API key on this computer. Enter only its pairing code here.</p>
+   <ol><li><a href="./signalplan-ai.zip" download>Download the SignalPlan helper</a> and extract the ZIP.</li>
+   <li>Open <b>Start SignalPlan AI.cmd</b> on Windows. Enter your OpenAI API key in the helper window and leave it open. Requires Node.js 22 or newer.</li>
+   <li>Type its eight-digit code below. Allow a local connection if prompted.</li></ol>
+   <label class="field">Pairing code<input id="pairCode" type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="00000000"></label>
+   ${btn('pair', 'Check', 'Connect helper', 'primary wide')}`
+  dialog(
+    'Analyze with OpenAI',
+    `<div class="aiSetup">${message ? note(esc(message), 'warn') : ''}
+    ${paired() ? `<p>Local helper connected · GPT-5.4 mini</p><p>Analyze <b>${esc(p.name)}</b> for printed dimensions, the floor boundary, walls, rack rows and labeled MDFs or IDFs.</p>` : setup}
+    ${note('Analysis sends the current floor image, including visible notes, to the OpenAI API. Usage is billed to your account. Only send drawings you have permission to share.')}
+    ${paired() ? btn('readAI', 'Sparkles', 'Analyze this plan', 'wide ai') + btn('disconnect', '', 'Disconnect helper', 'wide') : ''}
+    ${btn('ocr', 'ScanSearch', 'Read labels locally instead', 'wide')}</div>`,
+  )
+}
+async function analyzePlan(ai) {
+  if (!p.image || activeScan) return
+  const start = p,
+    controller = new AbortController()
+  activeScan = controller
+  const title = ai ? 'Reading the plan with OpenAI' : 'Reading dimension labels'
+  dialog(
+    title,
+    `<div class="loader"></div><p id="scanStatus" class="muted" role="status">${ai ? 'Checking the drawing for measurements and equipment rooms…' : 'Looking for printed distances on this device…'}</p>${btn('cancelScan', 'X', 'Cancel', 'wide')}`,
+  )
+  const progress = (text) => {
+    if ($('scanStatus')) $('scanStatus').textContent = text
+  }
+  try {
+    const result = ai ? await readAI(p, controller.signal) : await readLocal(p, progress, controller.signal)
+    if (!result || p !== start || controller.signal.aborted || !$('scanStatus') || !modal.open) return
+    modal.close()
+    const props = result.suggestions
+    const geometry = !!(
+      props &&
+      (props.walls.length || props.racks.length || props.rooms.length || props.boundary)
+    )
+    if (!result.references.length && !geometry && !result.labels?.length) {
+      setTool('scale')
+      s.readNote =
+        'No reliable length and endpoints found. Use a marked length, a known area or a clearer crop.'
+      render()
+      return
+    }
+    change(() => {
+      reset()
+      p.references = uniqueReferences([...(p.references || []), ...result.references])
+      if (!ai && !p.ppm && p.suggestions && !p.suggestions.ai) {
+        const old = p.suggestions
+        p.suggestions = omitDimensionLines(p.suggestions, p.references, p.w, p.h)
+        if (p.suggestions.outline && JSON.stringify(p.outline) === JSON.stringify(old.outline))
+          p.outline = p.suggestions.outline
+      }
+      p.dimensionLabels = [
+        ...new Set([
+          ...(p.dimensionLabels || []),
+          ...(result.labels || []),
+          ...result.references.map((r) => r.label),
+        ]),
+      ].slice(0, 40)
+      if (result.variableScale) p.variableScale = true
+      if (geometry) {
+        if (!props.walls.length && p.suggestions?.walls) props.walls = p.suggestions.walls
+        if (!props.racks.length && p.suggestions?.racks) props.racks = p.suggestions.racks
+        p.suggestions = props
+      }
+      s.view = 'drawing'
+      if (p.ppm && geometry && !result.references.length) suggestions()
+      else s.tool = 'scale'
+      s.readNote = result.references.length
+        ? 'Select a length to inspect it. Verify the scale and review any suggested features.'
+        : 'Labels could not be matched to complete dimension lines. Choose a length under Quick reference or supply a reference.'
+    })
+    notify('Check the detected dimensions and features before planning.')
+  } catch (e) {
+    if (controller.signal.aborted || start !== p || !$('scanStatus')) return
+    if (ai) aiDialog(e.message)
+    else {
+      modal.close()
+      notify('Local scanning unavailable. Use the PDF, OpenAI or a known reference.')
+    }
+  } finally {
+    activeScan = null
   }
 }
 function help() {
   dialog(
     'Planning a floor',
-    `<ol><li><b>Import a map.</b> Confirm a PDF ratio, enter the width of the dotted boundary or click two points with a known distance.</li>
+    `<ol><li><b>Import a map.</b> The planner checks dimension labels against their lines. Select a numbered length to inspect it. Confirm any estimated scale. For a scan, try local text recognition. You can also use a known width or two points.</li>
   <li><b>Review the drawing.</b> Trace a boundary if needed. Check detected lines, materials, racks and excluded areas.</li>
   <li><b>Mark MDFs and IDFs.</b> Click a room tool and then the map. Set rise, slack and patch lengths in Cabling.</li>
   <li><b>Choose an AP.</b> Check power, gain, target and mounting height. Run auto-placement. Drag or pin APs to refine.</li>
   <li><b>Check the result.</b> Click gaps or a cable run. Trace real bends and export a schedule and site report.</li></ol>
+  <details><summary>What the measurements mean</summary><p>The spread compares the largest and smallest scale estimates in a matching group. It does not measure real-world accuracy. Printed dimensions can differ from a drawing marked NTS (not to scale). Verify a long reference on site. Selecting a numbered length zooms to its endpoints.</p></details>
   <details><summary>How signal estimates work</summary><p>A 5.2 GHz log-distance model uses the lower of AP transmit power and client EIRP, plus AP gain, minus reserve, 46.77 dB at 3.28 ft, distance loss and barrier losses. Distance includes the height difference. Path loss grows by 10 × n × log₁₀(distance in feet / 3.28084).</p>
   <p>AP-635 and AP-565EX use published 5 GHz peak gains. AP-634 needs an external gain after cable loss. Peak gain in every direction is optimistic. This model has no 3D antenna patterns, stock database, interference or capacity simulation.</p>
   <p>Walls and racks use editable assumptions. Samples exclude racks and omitted areas. The planner tests a grid against clearance, spacing, signal and reach. It favors new coverage and lower cable lengths. An AP left pinned may violate limits.</p></details>
@@ -542,8 +679,68 @@ async function action(cmd) {
     entry = sel && p[sel.kind][sel.index]
   switch (id) {
     case 'close':
+    case 'cancelScan':
+      activeScan?.abort()
       modal.close()
       return
+    case 'ai':
+      return aiDialog()
+    case 'pair': {
+      const code = $('pairCode').value.trim()
+      busy('Connecting to this computer')
+      try {
+        await connect(code)
+        if (modal.open) aiDialog()
+      } catch (e) {
+        if (modal.open) aiDialog(e.message)
+      }
+      return
+    }
+    case 'disconnect':
+      disconnect()
+      modal.close()
+      return notify('Disconnected from the helper. Close its window to stop it.')
+    case 'ocr':
+    case 'readAI':
+      return analyzePlan(id === 'readAI')
+    case 'reference': {
+      s.refIndex = Number(arg)
+      s.pending = []
+      const { a, b } = p.references[s.refIndex]
+      const f = fitBox(p, stage, 1, { x: 0, y: 0 })
+      s.zoom = clamp(0.48 * Math.min(f.w / (Math.abs(a.x - b.x) || 1), f.h / (Math.abs(a.y - b.y) || 1)), 1, 10)
+      const next = fitBox(p, stage, s.zoom, { x: 0, y: 0 })
+      s.pan = { x: (a.x + b.x - next.w) / 2 - next.x, y: (a.y + b.y - next.h) / 2 - next.y }
+      break
+    }
+    case 'allRefs':
+      fitPlan(true)
+      break
+    case 'keepScale':
+      fitPlan()
+      afterScale()
+      break
+    case 'knownLabel':
+      s.known = inFeet(parseLength(p.dimensionLabels[arg]), 4)
+      s.unit = 'ft'
+      render(false, true)
+      return notify('Click both ends of that length on the drawing.')
+    case 'adoptScale':
+    case 'singleScale': {
+      const evidence = scaleEvidence(p)
+      const ref = evidence.refs[s.refIndex]
+      const one = id === 'singleScale'
+      if (!one && evidence.conflict) return
+      const group = one ? [ref] : evidence.group
+      const source =
+        [...new Set(group.map((t) => t.origin))].join(' + ') +
+        ' · ' +
+        group.length +
+        ' dimension' +
+        (group.length > 1 ? 's' : '') +
+        (evidence.blocked ? ' · NTS estimate' : '')
+      return setScale(one ? ref.ppm : evidence.ppm, source)
+    }
     case 'help':
       help()
       return
@@ -717,10 +914,18 @@ async function action(cmd) {
     }
     case 'acceptDetect':
     case 'skipDetect':
-      return change(() => {
+      change(() => {
         if (id === 'acceptDetect') {
           if (s.useWalls) p.walls.push(...p.suggestions.walls.filter((_, i) => !s.rejected.has('walls' + i)))
           if (s.useRacks) p.racks.push(...p.suggestions.racks.filter((_, i) => !s.rejected.has('racks' + i)))
+          if (s.useBoundary && p.suggestions.boundary) p.outline = p.suggestions.boundary
+          if (s.useRooms)
+            (p.suggestions.rooms || []).forEach(({ x, y, kind }, i) => {
+              if (s.rejected.has('rooms' + i)) return
+              let n = 1
+              while (p.rooms.some((r) => r.id === kind + n)) n++
+              p.rooms.push({ x, y, id: kind + n })
+            })
         }
         delete p.suggestions
         reset()
@@ -730,6 +935,8 @@ async function action(cmd) {
           s.tool = 'MDF'
         } else s.view = 'coverage'
       })
+      if (id === 'acceptDetect' && p.ppm && p.rooms.length && radio(p)) return autoPlan()
+      return
     case 'lock':
       return change(() => (entry.locked = !entry.locked))
     case 'route': {
@@ -800,9 +1007,9 @@ side.addEventListener('change', (e) => {
     render(false, true)
     return
   }
-  if (key === 'useWalls' || key === 'useRacks') {
+  if (['useWalls', 'useRacks', 'useRooms', 'useBoundary'].includes(key)) {
     s[key] = input.checked
-    paint()
+    render(false, true)
     return
   }
   if (key === 'mountOnly') {
