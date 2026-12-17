@@ -363,11 +363,11 @@ export function fromShared(f, name) {
     p.ppm = distance(cal[0], cal[1]) / f.distanceM
     p.source = 'Shared reference'
   }
-  if (f.areaPoints?.length >= 3 && f.coverageClosed !== false) p.outline = f.areaPoints
+  if (f.areaPoints?.length >= 3 && f.coverageClosed !== false) p.outline = structuredClone(f.areaPoints)
   if (f.areaPoints?.length === 2) p.outline = rectPoints(bounds(f.areaPoints))
   p.walls = (f.walls || []).map((w) => ({
-    a: w.a,
-    b: w.b,
+    a: { ...w.a },
+    b: { ...w.b },
     material: { glass: 'Glass', brick: 'Brick', concrete: 'Concrete' }[w.material] || 'Drywall',
     loss: w.lossDb ?? 3,
   }))
@@ -377,20 +377,43 @@ export function fromShared(f, name) {
   p.cfg.spacing = clamp(f.spacingM || 20, 3, 80)
   return validate(p)
 }
+export function catalogFromPayload(data) {
+  const floors = []
+  const slugs = new Set()
+  const active = [data?.projectId, data?.buildingId, data?.floorId].join('::')
+  for (const project of data?.portfolio || [])
+    for (const building of project.buildings || [])
+      for (const floor of building.floors || []) {
+        const id = [project.id, building.id, floor.id].join('::')
+        const f = data.floors?.[id]
+        if (!f?.mapUrl) continue
+        // Correct a legacy title for display only when the drawing confirms the spelling.
+        const title =
+          /^devener$/i.test(project.name) && /^denver\b/i.test(f.mapName)
+            ? 'Denver'
+            : String(project.name || 'Untitled')
+        const name =
+          project.buildings.length === 1 && building.floors.length === 1
+            ? title
+            : [title, building.name, floor.name].join(' / ')
+        const base =
+          title
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '') || 'floor'
+        let slug = base
+        for (let i = 2; slugs.has(slug); i++) slug = base + '-' + i
+        slugs.add(slug)
+        floors.push({ name, slug, active: active === id, f })
+      }
+  return floors.sort((a, b) => a.name.localeCompare(b.name))
+}
 export async function sharedFloors() {
   // A read-only copy. Never send local images or edits to the public database.
   const res = await fetch(
     'https://avantor-site-budget-planner-default-rtdb.firebaseio.com/signalplan/state/payload.json',
-    { cache: 'no-store' },
+    { cache: 'no-store', signal: AbortSignal.timeout(15000) },
   )
   if (!res.ok) throw Error('The shared workspace is unavailable. Your local drafts are unchanged.')
-  const data = await res.json(),
-    floors = []
-  for (const a of data?.portfolio || [])
-    for (const b of a.buildings)
-      for (const c of b.floors) {
-        const f = data.floors?.[[a.id, b.id, c.id].join('::')]
-        if (f?.mapUrl) floors.push({ name: [a.name, b.name, c.name].join(' / '), f })
-      }
-  return floors
+  return catalogFromPayload(await res.json())
 }

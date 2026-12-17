@@ -86,7 +86,7 @@ export function drawing() {
        <path d="M55 37l10-10M1095 37l10-10M27 67l10-10M27 687l10-10" stroke-width="2"/>
        ${repeat(6, (i) => '<path d="M' + (355 + i * 130) + ' 48v14m0 620v15"/>')}
        <g fill="#55687e" font-size="16" text-anchor="middle" stroke="none" font-weight="550">
-         <text x="580" y="37">104 m</text><text transform="translate(37 372) rotate(-90)">62 m</text>
+         <text x="580" y="37">341.2 ft</text><text transform="translate(37 372) rotate(-90)">203.4 ft</text>
        </g>
      </g>
      <g stroke="#7b8997" stroke-width="1.3" fill="#f5f9fd">

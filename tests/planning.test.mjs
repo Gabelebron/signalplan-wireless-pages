@@ -16,7 +16,17 @@ import {
   nearLine,
   grid,
 } from '../studio/engine.mjs'
-import { makePlan, scaleFromText, detect, validate, fromShared } from '../studio/imports.mjs'
+import {
+  makePlan,
+  scaleFromText,
+  detect,
+  validate,
+  fromShared,
+  catalogFromPayload,
+} from '../studio/imports.mjs'
+import { inFeet, fromFeet, ft, squareFeet } from '../studio/units.mjs'
+import { sizeText, panel } from '../studio/ui.mjs'
+import { schedule } from '../studio/storage.mjs'
 import { sample } from '../studio/sample.mjs'
 const close = (x, y) => assert.ok(Math.abs(x - y) < 1e-6, `${x} versus ${y}`)
 function floor() {
@@ -192,4 +202,77 @@ test('project round trip, legacy import, malformed coordinates and polygon', () 
   }
   assert.equal(fromShared(old, 'test').ppm, 10)
   assert.equal(fromShared({ ...old, scaleSource: 'assumed' }, 'test').ppm, 0)
+})
+test('project catalog handles active floors, duplicate names, unavailable drawings and isolated edits', () => {
+  const source = {
+    projectId: 'a',
+    buildingId: 'b',
+    floorId: '2',
+    portfolio: [
+      {
+        id: 'a',
+        name: 'Warehouse',
+        buildings: [
+          {
+            id: 'b',
+            name: 'North',
+            floors: [
+              { id: '1', name: 'First' },
+              { id: '2', name: 'Second' },
+            ],
+          },
+        ],
+      },
+      { id: 'c', name: 'Office', buildings: [{ id: 'd', floors: [{ id: '3' }] }] },
+    ],
+    floors: {},
+  }
+  const original = {
+    mapUrl: 'data:image/png;base64,QUJD',
+    mapSize: { width: 300, height: 400 },
+    areaPoints: rectPoints({ x: 10, y: 10, w: 100, h: 100 }),
+    walls: [{ a: { x: 35, y: 5 }, b: { x: 35, y: 100 }, lossDb: 5 }],
+    aps: [{ x: 50, y: 70 }],
+  }
+  source.floors['a::b::1'] = original
+  source.floors['a::b::2'] = original
+  const before = structuredClone(source)
+  const records = catalogFromPayload(source)
+  assert.deepEqual(
+    records.map((r) => r.slug),
+    ['warehouse', 'warehouse-2'],
+  )
+  const current = records.find((r) => r.active)
+  assert.equal(current.name, 'Warehouse / North / Second')
+  const copy = fromShared(current.f, current.name)
+  copy.aps[0].x = 1
+  copy.outline[0].x = 2
+  copy.walls[0].a.x = 3
+  assert.deepEqual(source, before)
+  assert.notEqual(fromShared(current.f, current.name).key, copy.key)
+  assert.deepEqual(catalogFromPayload(null), [])
+})
+test('feet and square feet in the interface, settings, and cable schedule preserve exact thresholds', () => {
+  assert.equal(ft(90), '295.3 ft')
+  assert.equal(ft(100), '328.1 ft')
+  close(squareFeet(0.09290304), 1)
+  close(fromFeet(100), 30.48)
+  assert.equal(inFeet(3.048), 10)
+  const p = floor()
+  const before = structuredClone(p.cfg)
+  p.aps = [{ id: 1, x: 404.8, y: 0 }]
+  const s = { wires: [cable(p, p.aps[0])], issues: [[]], panel: 'settings', tool: 'select' }
+  assert.equal(sizeText(p), '393.7 × 180.4 ft')
+  assert.match(panel(p, s), /id="height"[^>]*value="19.69"[^>]*data-feet/)
+  assert.match(panel(p, { ...s, tool: 'scale', pending: [] }), /value="ft" selected/)
+  const [headers, row] = schedule(p, s)
+  assert.equal(row[headers.indexOf('Plan ft')], '100.00')
+  assert.equal(row[headers.indexOf('Channel ft')], '152.49')
+  assert.equal(row[headers.indexOf('Height (ft)')], '19.69')
+  assert.equal(row[headers.indexOf('X (ft from left)')], '132.81')
+  assert.deepEqual(p.cfg, before)
+  const limits = { rise: 0, slack: 0, cords: 10 }
+  assert.equal(runLengths(fromFeet(295.27), limits).status, 'near')
+  assert.equal(runLengths(fromFeet(295.28), limits).status, 'over')
+  assert.equal(runLengths(90, limits).status, 'near')
 })

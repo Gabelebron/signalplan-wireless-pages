@@ -1,5 +1,6 @@
 import { bounds, clamp, rectPoints, edges } from './engine.mjs'
 import { drawing } from './sample.mjs'
+import { ft } from './units.mjs'
 
 export const colors = { ok: '#07877d', over: '#dc3546', near: '#c26c05', none: '#6e7b91' }
 export const roomLabel = (r) => r.id.replace(/(\d+)$/, (_, n) => ' ' + n.padStart(2, '0'))
@@ -128,13 +129,13 @@ export function svgContents(p, state, unit, paper = false) {
         const dim = tool === 'route' ? !open : selectedRoom && p.rooms[sel.index] !== wire?.room
         const warning = issues[i]?.length || wire?.status === 'over'
         return `<g transform="translate(${a.x} ${a.y}) scale(${scaled})" ${target('aps', i)} aria-label="${name}" ${edit ? 'tabindex="0" role="button"' : ''} opacity="${dim ? 0.45 : 1}">
-        <title>${name} · ${wire ? roomLabel(wire.room) + ' · ' + wire.total.toFixed(1) + ' m' : 'No cable estimate'}</title>
+        <title>${name} · ${wire ? roomLabel(wire.room) + ' · ' + ft(wire.total) : 'No cable estimate'}</title>
         <circle r="17" fill="transparent"/>
         ${open ? `<circle class="pulse" r="17" fill="#2871ee" fill-opacity=".16" stroke="#1e61df" stroke-width="1.5"/>` : ''}
         <g class="pin"><circle r="11.6" stroke="white" stroke-width="2" fill="${col}"/>
         <text text-anchor="middle" y="3.7" font-size="10.5" font-weight="750" fill="white">${String(a.id).padStart(2, '0')}</text></g>
         ${warning ? '<circle cx="9" cy="-9" r="4.5" fill="#f85b35" stroke="#fff" stroke-width="1.5"/>' : a.locked ? '<circle cx="9" cy="-9" r="3.5" fill="#17354a" stroke="#fff"/>' : ''}
-        ${open && wire && tool !== 'route' ? `<g transform="translate(0 -31)"><rect x="-34" y="-10" width="68" height="20" rx="6" fill="#122b42"/><text font-size="11" text-anchor="middle" fill="white" y="4">${wire.total.toFixed(1)} m</text></g>` : ''}
+        ${open && wire && tool !== 'route' ? `<g transform="translate(0 -31)"><rect x="-38" y="-10" width="76" height="20" rx="6" fill="#122b42"/><text font-size="11" text-anchor="middle" fill="white" y="4">${ft(wire.total)}</text></g>` : ''}
         </g>`
       })
       .join('')

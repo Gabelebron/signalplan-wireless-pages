@@ -17,10 +17,11 @@ import {
   allowed,
   obstruction,
 } from './engine.mjs'
-import { openPdf, mapFile, fromShared, sharedFloors, validate, scan } from './imports.mjs'
+import { openPdf, mapFile, fromShared, sharedFloors, validate, scan, limits } from './imports.mjs'
 import { sample } from './sample.mjs'
 import { fitBox, svgContents, heatImage, apLabel, roomLabel } from './map.mjs'
-import { panel, top, bars, esc, btn, tiny, note, head, icon, row, num, toolDefs, m } from './ui.mjs'
+import { panel, top, bars, esc, btn, tiny, note, head, icon, row, num, toolDefs } from './ui.mjs'
+import { inFeet, fromFeet } from './units.mjs'
 import { download, report, csv, save, load, list, remove } from './storage.mjs'
 
 const $ = (key) => document.getElementById(key)
@@ -36,7 +37,8 @@ let p,
   history = [],
   future = [],
   preview,
-  shared = [],
+  shared,
+  pendingCatalog,
   pdf,
   file,
   notifyId,
@@ -51,7 +53,7 @@ const s = {
   selection: null,
   pending: [],
   rejected: new Set(),
-  unit: 'm',
+  unit: 'ft',
   known: '',
   showPins: true,
   saved: 'Local draft',
@@ -86,14 +88,24 @@ const fail = (e) =>
 function busy(text) {
   dialog(text, '<div class="loader"></div>')
 }
+function rememberPlan(slug) {
+  const url = new URL(location.href)
+  if (slug) url.searchParams.set('project', slug)
+  else url.searchParams.delete('project')
+  if (url.href !== location.href && location.protocol !== 'file:') window.history.replaceState(null, '', url)
+  localStorage.setItem(lastKey, slug ? 'shared/' + slug : p.key)
+}
 async function persist() {
   const current = ++serial
+  const wasOriginal = s.original
+  s.original = null
   s.saved = 'Saving…'
   try {
-    localStorage.setItem(lastKey, p.key)
+    rememberPlan()
     await save(p)
     if (current !== serial) return
     s.saved = 'Saved locally'
+    if (wasOriginal) notify('Saved a local draft. The shared original is unchanged.')
   } catch {
     if (current !== serial) return
     s.saved = 'Unsaved · Export'
@@ -106,7 +118,7 @@ function reset() {
   s.probe = null
   s.selection = null
   s.known = ''
-  s.unit = 'm'
+  s.unit = 'ft'
   s.proposals = false
   s.tool = 'select'
   s.panel = 'main'
@@ -120,7 +132,9 @@ function fit() {
   s.zoom = 1
   s.pan = { x: 0, y: 0 }
 }
-function openPlan(plan, fresh = false) {
+function openPlan(plan, fresh = false, slug = null, rememberSelection = true) {
+  serial++
+  s.original = slug
   p = plan
   reset()
   fit()
@@ -133,13 +147,14 @@ function openPlan(plan, fresh = false) {
     s.view = 'drawing'
     s.tool = 'scale'
   }
-  s.saved = fresh ? 'Saving…' : p.demo ? 'Local sample' : 'Saved locally'
+  s.saved = slug ? 'Shared original' : fresh ? 'Saving…' : p.demo ? 'Local sample' : 'Saved locally'
   if (fresh) persist()
-  else
+  else if (rememberSelection)
     try {
-      localStorage.setItem(lastKey, p.key)
+      rememberPlan(slug)
     } catch {}
   modal.close()
+  document.querySelector('main').inert = false
   side.classList.add('animate')
   render(true)
 }
@@ -392,14 +407,47 @@ async function autoPlan() {
       `<div class="split">${btn('close', '', 'Keep current')}${btn('apply', 'Check', 'Apply layout', 'primary')}</div>`,
   )
 }
-async function projects() {
+async function catalog(refresh = false) {
+  if (shared && !refresh) return shared
+  pendingCatalog ??= sharedFloors().finally(() => {
+    pendingCatalog = null
+  })
+  shared = await pendingCatalog
+  return shared
+}
+function openOriginal(record) {
+  if (!record) throw Error('This floor could not be found. Choose another project or refresh the list.')
+  openPlan(fromShared(record.f, record.name), false, record.slug)
+}
+function showOriginals(container, records) {
+  container.innerHTML =
+    records
+      .map((r, i) =>
+        menu(
+          'original:' + i,
+          'Folder',
+          esc(r.name),
+          (r.f.aps?.length || 0) +
+            ' APs · ' +
+            (r.f.walls?.length || 0) +
+            ' walls' +
+            (r.slug === s.original ? ' · Open' : ''),
+        ),
+      )
+      .join('') || '<p>No shared floor plans found.</p>'
+}
+async function projects(refresh = false, warning = '') {
   let all = []
   try {
     all = (await list()).sort((a, b) => b.updated - a.updated)
   } catch {}
   dialog(
-    'Floor plans',
-    `<div class="split">${btn('import', 'Upload', 'Import plan', 'primary')}${btn('rename', 'Pencil', 'Rename')}</div>
+    'Projects',
+    (warning ? note(esc(warning), 'warn') : '') +
+      `<div class="stitle"><h3>Shared originals</h3>${btn('refresh', 'RotateCcw', 'Refresh', 'link')}</div>
+    <div id="originals" aria-live="polite"><p class="muted">Loading projects…</p></div>
+    <p class="muted">Editing an original creates a draft in this browser. Export a project file to keep a backup.</p>
+    <div class="split">${btn('import', 'Upload', 'Import plan', 'primary')}${btn('rename', 'Pencil', 'Rename')}</div>
     <h3>On this device</h3>` +
       (all
         .map(
@@ -408,13 +456,27 @@ async function projects() {
         )
         .join('') || '<p class="muted">Edited plans will appear here.</p>') +
       menu('sample', 'Warehouse', 'Try the sample', 'Open a fresh distribution center') +
-      '<h3>Shared projects</h3>' +
-      menu('shared', 'FolderInput', 'Copy a shared floor', 'Bring an existing floor into this local planner') +
-      `<a class="legacy" href="${original}" target="_blank" rel="noopener">Open original shared planner ${icon('ExternalLink', 14)}</a>` +
-      note(
-        'New drafts stay in this browser. The original workspace is public. Export a project file for backup.',
-      ),
+      `<a class="legacy" href="${original}" target="_blank" rel="noopener">Open original shared planner ${icon('ExternalLink', 14)}</a>`,
   )
+  const container = $('originals')
+  if (warning && !shared) {
+    container.innerHTML =
+      '<p class="muted">Shared projects are unavailable. Check your connection and select Refresh.</p>'
+    return
+  }
+  try {
+    showOriginals(container, await catalog(refresh))
+  } catch {
+    container.innerHTML = note(
+      'Could not reach the shared workspace. Check your connection and select Refresh.',
+      'warn',
+    )
+    if (shared?.length) {
+      const cached = document.createElement('div')
+      container.append(cached)
+      showOriginals(cached, shared)
+    }
+  }
 }
 function importing() {
   dialog(
@@ -466,7 +528,7 @@ function help() {
   <li><b>Mark MDFs and IDFs.</b> Click a room tool and then the map. Set rise, slack and patch lengths in Cabling.</li>
   <li><b>Choose an AP.</b> Check power, gain, target and mounting height. Run auto-placement. Drag or pin APs to refine.</li>
   <li><b>Check the result.</b> Click gaps or a cable run. Trace real bends and export a schedule and site report.</li></ol>
-  <details><summary>How signal estimates work</summary><p>A 5.2 GHz log-distance model uses the lower of AP transmit power and client EIRP, plus AP gain, minus reserve, 46.77 dB at 1 m, distance loss and barrier losses. Distance includes the height difference. Path loss grows by 10 × n × log₁₀(distance in metres).</p>
+  <details><summary>How signal estimates work</summary><p>A 5.2 GHz log-distance model uses the lower of AP transmit power and client EIRP, plus AP gain, minus reserve, 46.77 dB at 3.28 ft, distance loss and barrier losses. Distance includes the height difference. Path loss grows by 10 × n × log₁₀(distance in feet / 3.28084).</p>
   <p>AP-635 and AP-565EX use published 5 GHz peak gains. AP-634 needs an external gain after cable loss. Peak gain in every direction is optimistic. This model has no 3D antenna patterns, stock database, interference or capacity simulation.</p>
   <p>Walls and racks use editable assumptions. Samples exclude racks and omitted areas. The planner tests a grid against clearance, spacing, signal and reach. It favors new coverage and lower cable lengths. An AP left pinned may violate limits.</p></details>
   <details><summary>What the cable checks mean</summary><p>Automatic routes use the nearest marked room by horizontal plus vertical map distance. The two right-angle paths have the same length. We prefer fewer obstructions. Trace bends for tray routes. Review crossings and verify both limits on site.</p></details>
@@ -487,6 +549,10 @@ async function action(cmd) {
       return
     case 'projects':
       return projects()
+    case 'refresh':
+      return projects(true)
+    case 'original':
+      return openOriginal(shared[arg])
     case 'import':
       return importing()
     case 'choose':
@@ -524,7 +590,7 @@ async function action(cmd) {
       return projects()
     case 'shared': {
       busy('Reading shared floors')
-      shared = await sharedFloors()
+      await catalog()
       dialog(
         'Copy a shared floor',
         note('Your copy will save locally. Changes won’t affect the original.') +
@@ -766,11 +832,13 @@ side.addEventListener('change', (e) => {
   }
   if (!input.hasAttribute('data-cfg')) return
   if (!input.reportValidity()) {
-    input.value = p.cfg[key] ?? ''
+    input.value = input.hasAttribute('data-feet') ? inFeet(p.cfg[key]) : (p.cfg[key] ?? '')
     return
   }
   change(() => {
-    p.cfg[key] = key === 'model' ? input.value : input.valueAsNumber
+    if (input.hasAttribute('data-feet')) {
+      p.cfg[key] = clamp(fromFeet(input.valueAsNumber), ...limits[key])
+    } else p.cfg[key] = key === 'model' ? input.value : input.valueAsNumber
   }, true)
 })
 function point(e) {
@@ -872,7 +940,7 @@ map.addEventListener('pointerup', (e) => {
   }
 })
 document.addEventListener('keydown', (e) => {
-  if (modal.open || e.target.closest('input,textarea,select')) return
+  if (!p || modal.open || e.target.closest('input,textarea,select')) return
   const key = e.key.toLowerCase()
   if (e.ctrlKey || e.metaKey) {
     if (['z', 'y'].includes(key)) {
@@ -902,11 +970,27 @@ new ResizeObserver(() => {
   if (p) paint()
 }).observe(stage)
 async function init() {
-  let saved = null
+  const requested = new URL(location.href).searchParams.get('project')?.toLowerCase()
+  let saved, id
   try {
-    const id = localStorage.getItem(lastKey)
-    if (id) saved = await load(id)
+    id = localStorage.getItem(lastKey)
+    if (id && !id.startsWith('shared/')) saved = await load(id)
   } catch {}
-  openPlan(saved || sample())
+  if (!requested && saved) return openPlan(saved)
+  const slug = requested || (id?.startsWith('shared/') ? id.slice(7) : '')
+  try {
+    const records = await catalog()
+    if (p) return
+    if (!records.length && !slug) return openPlan(sample())
+    const record = slug ? records.find((r) => r.slug === slug) : records.find((r) => r.active) || records[0]
+    return openOriginal(record)
+  } catch {
+    if (p) return
+    openPlan(saved || sample(), false, null, false)
+    return projects(
+      false,
+      'The requested project could not be opened. Choose a floor below or refresh the shared list.',
+    )
+  }
 }
 init().catch(fail)

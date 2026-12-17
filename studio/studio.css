@@ -291,9 +291,22 @@ small {
   color: var(--soft);
 }
 .name span {
+  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 33vw;
+}
+.name small {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 2px;
+}
+#top .loading {
+  color: var(--soft);
+  font-weight: 550;
+  font-size: 14px;
 }
 .badge {
   border-radius: 6px;

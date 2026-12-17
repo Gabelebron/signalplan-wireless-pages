@@ -1,6 +1,7 @@
 import { apLabel, roomLabel, svgContents } from './map.mjs'
 import { percent, models } from './engine.mjs'
-import { esc, sizeText, m } from './ui.mjs'
+import { esc, sizeText } from './ui.mjs'
+import { ft, toFeet } from './units.mjs'
 
 const db = new Promise((resolve, reject) => {
   const req = indexedDB.open('signalplan.studio', 1)
@@ -32,25 +33,25 @@ export function download(p, ext, body, type) {
   setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
 export function schedule(p, s) {
-  const num = (n) => (Number.isFinite(n) ? n.toFixed(2) : '')
+  const num = (n) => (Number.isFinite(n) ? toFeet(n).toFixed(2) : '')
   const origin = { x: Math.min(...p.outline.map((v) => v.x)), y: Math.min(...p.outline.map((v) => v.y)) }
   return [
     [
       'AP',
       'Model',
-      'X (m from left)',
-      'Y (m from top)',
-      'Height (m)',
+      'X (ft from left)',
+      'Y (ft from top)',
+      'Height (ft)',
       'Room',
       'Method',
-      'Direct m',
-      'Plan m',
-      'Rise + drop m',
-      'Slack m',
-      'Link m',
-      'Patch m',
-      'Channel m',
-      'Spare m',
+      'Direct ft',
+      'Plan ft',
+      'Rise + drop ft',
+      'Slack ft',
+      'Link ft',
+      'Patch ft',
+      'Channel ft',
+      'Spare ft',
       'Status',
       'Crossing review',
       'Mount review',
@@ -62,15 +63,15 @@ export function schedule(p, s) {
         p.cfg.model,
         p.ppm ? num((a.x - origin.x) / p.ppm) : '',
         p.ppm ? num((a.y - origin.y) / p.ppm) : '',
-        p.cfg.height,
+        num(p.cfg.height),
         w ? roomLabel(w.room) : '',
         w ? (w.manual ? 'Traced' : 'Right angle') : '',
         num(w?.direct),
         num(w?.path),
-        p.cfg.rise,
-        p.cfg.slack,
+        num(p.cfg.rise),
+        num(p.cfg.slack),
         num(w?.link),
-        p.cfg.cords,
+        num(p.cfg.cords),
         num(w?.total),
         num(w?.remaining),
         w?.status || 'Unchecked',
@@ -99,12 +100,12 @@ export function report(p, s) {
   <h2>Estimated coverage · 5 GHz</h2>
   <p>${t ? `${percent(t.primary, t.n)} at or above ${c.target} dBm · ${percent(t.secondary, t.n)} reached by 2+ APs · ${t.gaps} gaps in ${t.n} samples` : 'Coverage unavailable. Check the scale, APs, service area and antenna gain.'}</p>
   <p>Red and orange indicate weak samples. Turquoise and blue indicate stronger signal. Rack footprints and fully excluded areas are omitted. Mount-only restrictions retain signal samples.</p>
-  <p>Mount ${c.height} m · Radio ${c.power} dBm · Peak or entered gain ${models[c.model].gain ?? c.gain ?? 'unknown'} dBi · Client ${c.client} dBm at ${c.device} m · Reserve ${c.margin} dB · Path loss n = ${c.exponent} · ${p.walls.length} walls · ${p.racks.length} racks</p>
+  <p>Mount ${ft(c.height)} · Radio ${c.power} dBm · Peak or entered gain ${models[c.model].gain ?? c.gain ?? 'unknown'} dBi · Client ${c.client} dBm at ${ft(c.device)} · Reserve ${c.margin} dB · Path loss n = ${c.exponent} · ${p.walls.length} walls · ${p.racks.length} racks</p>
   <p>Planning estimates only. Validate the drawing, materials, power, antenna patterns, interference, capacity and roaming with an on-site survey.</p></article>
   <article><h2>${esc(p.name)} · Copper routes</h2>${map('cabling')}
-  <p>Teal runs are within limits. Amber runs have less than 5 m to spare. Red runs exceed a limit. Gray markers have no assigned route. Dashed lines are right-angle estimates. Solid lines follow user waypoints.</p>
-  <p>Plan distance + ${c.rise} m rise and drop + ${c.slack} m loops ≤ 90 m. Add ${c.cords} m patch cords for a channel ≤ 100 m. Verify pathways and certify installed cable.</p>
-  <p>Coordinates are metres from the upper left of the coverage bounds. Review all routes and crossings.</p></article>
+  <p>Teal runs are within limits. Amber runs have less than 16.4 ft to spare. Red runs exceed a limit. Gray markers have no assigned route. Dashed lines are right-angle estimates. Solid lines follow user waypoints.</p>
+  <p>Plan distance + ${ft(c.rise)} rise and drop + ${ft(c.slack)} loops ≤ 295.3 ft. Add ${ft(c.cords)} patch cords for a channel ≤ 328.1 ft. Verify pathways and certify installed cable.</p>
+  <p>Coordinates are feet from the upper left of the coverage bounds. Review all routes and crossings.</p></article>
   <h2>AP and cable schedule</h2><table><thead><tr>${columns.map((i) => '<th>' + table[0][i] + '</th>').join('')}</tr></thead><tbody>${table
     .slice(1)
     .map((r) => '<tr>' + columns.map((i) => '<td>' + esc(r[i]) + '</td>').join('') + '</tr>')
