@@ -2565,6 +2565,8 @@ dialog:has(.layoutReview) .modalBody {
 }
 .densityTitle {
   display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
   justify-content: space-between;
   align-items: baseline;
 }
@@ -3433,6 +3435,16 @@ dialog:has(.layoutReview) .modalBody {
   display: grid;
   min-width: 0;
   position: relative;
+}
+.modeChoice button {
+  min-height: 34px;
+}
+.modeName {
+  max-width: 5.8em;
+  line-height: 1.15;
+  white-space: normal;
+  text-align: center;
+  text-wrap: balance;
 }
 .modeHint {
   position: absolute;

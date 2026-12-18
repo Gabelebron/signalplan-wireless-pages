@@ -5,6 +5,7 @@ import { scaleEvidence } from './dimensions.mjs'
 import { apLabel, svgContents } from './map.mjs'
 import {
   layoutTools,
+  layoutNames,
   areaSummary,
   apInventory,
   btn,
@@ -36,11 +37,11 @@ function layoutMetrics(preview) {
   const { choices, density, stats, floor } = preview
   if (!choices?.balanced?.stats || !choices?.standard?.stats)
     return `<div class="previewMetrics" aria-live="polite"><div><strong>${floor.aps.length}</strong>Proposed APs</div><div><strong>${percent(stats.primary, stats.n)}</strong>Est. coverage</div></div>`
-  const card = (key, name) => {
+  const card = (key) => {
     const { aps, stats } = choices[key]
-    return `<div aria-current="${key === density}"><span>${name}</span><strong>${aps.length} AP${aps.length === 1 ? '' : 's'}</strong>${percent(stats.primary, stats.n)} coverage</div>`
+    return `<div aria-current="${key === density}"><span>${layoutNames[key]}</span><strong>${aps.length} AP${aps.length === 1 ? '' : 's'}</strong>${percent(stats.primary, stats.n)} coverage</div>`
   }
-  return `<div class="layoutMetrics" aria-live="polite" role="group" aria-label="Estimated coverage by layout">${card('balanced', 'Balanced')}${card('standard', 'Standard')}</div>`
+  return `<div class="layoutMetrics" aria-live="polite" role="group" aria-label="Estimated coverage by layout">${card('balanced')}${card('standard')}</div>`
 }
 
 function densityPanel(preview, original) {
@@ -71,7 +72,7 @@ function densityPanel(preview, original) {
   const comparison = original.aps.length
     ? `<span>Saved · ${original.aps.length} AP${original.aps.length === 1 ? '' : 's'}</span>`
     : ''
-  const controls = `<div class="densityTitle"><b>${preview.density === 'standard' ? 'Standard' : 'Balanced'} · ${floor.cfg.target} dBm</b>${comparison}</div>
+  const controls = `<div class="densityTitle"><b>${layoutNames[preview.density] || layoutNames.balanced} · ${floor.cfg.target} dBm</b>${comparison}</div>
     ${preview.sameLayout ? '<p class="sameLayout">Both layouts use the same APs and locations on this map.</p>' : ''}`
   return `<section class="densityPanel">${controls}
     <div class="densityReadout" aria-live="polite">
@@ -205,7 +206,7 @@ export function layoutReview(original, preview, before) {
         <div class="previewLinks">${btn('reviewScale', 'Ruler', 'Check scale', 'link')}${original.suggestions ? btn('reviewFeatures', 'Layers', 'Review features', 'link') : ''}</div>
         </div>
         ${warning}
-        <details class="previewDetails"><summary>How do the layouts differ?</summary><p>Balanced tries to use fewer APs. Standard tries to fill more gaps. With the 1 AP goal, Balanced can accept up to two percentage points less estimated coverage if at least 97% remains. It protects priority areas. With the 2 APs goal, it keeps both signals wherever Standard reached both. Check the map for gaps before applying.</p></details>
+        <details class="previewDetails"><summary>How do the layouts differ?</summary><p><b>${layoutNames.balanced}</b> is our default. It aims to use fewer APs while protecting priority areas. <b>${layoutNames.standard}</b> may use extra APs to fill more gaps.</p><p>With the 1 AP goal, ${layoutNames.balanced} can give up as much as two percentage points of estimated coverage if at least 97% remains. With the 2 APs goal, it keeps both signals wherever ${layoutNames.standard} reached both. Check the map for gaps before applying.</p></details>
         <details class="previewDetails"><summary>Planning details</summary>${details}</details>
         ${reviewNotes(p, false)}`
         }

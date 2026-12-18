@@ -176,6 +176,10 @@ export function sizeText(p) {
       ? 'Scale estimate ready'
       : 'Distance needed'
 }
+
+// Team projects store these keys, so a label change must preserve their meaning.
+export const layoutNames = { balanced: 'Avantor Standard', standard: 'Full Coverage' }
+
 export function layoutTools(p, s, review = false) {
   const density = review ? s.density : p.layoutDensity
   const active = review ? s.marking : s.tool
@@ -183,17 +187,17 @@ export function layoutTools(p, s, review = false) {
   const ready = review || readyForPreview(p)
   const state = (on) =>
     `aria-pressed="${!!on}"${!ready ? ' disabled title="Confirm a distance to preview layouts"' : ''}`
-  const mode = (key, label) => {
+  const mode = (key) => {
     const id = `${review ? 'review' : 'map'}-${key}-hint`
     const help =
       key === 'balanced'
-        ? 'Tries to use fewer APs. Small gaps are possible.'
-        : 'Tries to fill more gaps, even if it takes extra APs.'
+        ? 'Our default. Uses fewer APs when possible.'
+        : 'May use extra APs to fill more gaps.'
     const count = review && s.choices?.[key] ? ` <strong>${s.choices[key].aps.length}</strong>` : ''
     const button = btn(
       (review ? 'density:' : 'layoutMode:') + key,
       '',
-      label + count,
+      `<span class="modeName">${layoutNames[key]}</span>${count}`,
       '',
       `aria-pressed="${density === key}" aria-describedby="${id}"${ready ? '' : ' disabled'}`,
     )
@@ -210,7 +214,7 @@ export function layoutTools(p, s, review = false) {
       `aria-pressed="${active === type}"`,
     )
   return `<div class="layoutStrip">
-    <div class="stripSet"><span>AP layout</span><div class="stripOptions" role="group" aria-label="AP layout">${mode('balanced', 'Balanced')}${mode('standard', 'Standard')}</div></div>
+    <div class="stripSet"><span>AP layout</span><div class="stripOptions" role="group" aria-label="AP layout">${mode('balanced')}${mode('standard')}</div></div>
     <div class="stripSet"><span>Coverage goal</span><div class="stripOptions" role="group" aria-label="Coverage goal">${target('single', '1 AP')}${target('dual', '2 APs')}</div></div>
     <div class="stripRooms" role="group" aria-label="Equipment rooms">${room('MDF')}${room('IDF')}</div>
     ${btn(review ? 'previewList' : 'apList', 'Wifi', `AP list <strong>${p.aps.length}</strong>`, 'openInventory', `aria-pressed="${review ? !!s.listOpen : s.panel === 'apList'}"`)}
@@ -423,7 +427,7 @@ function nextStep(p, s) {
         ? 'Equipment rooms marked'
         : 'Set up this floor'
     text = hasAnalysis(p)
-      ? 'Review your layout to compare Balanced and Standard, change the coverage goal or add an IDF.'
+      ? `Compare ${layoutNames.balanced} and ${layoutNames.standard}, change the coverage goal or add an IDF.`
       : 'Mark all your rooms first. Choose Analyze with AI to read the drawing or Auto-place APs to use existing measurements.'
     if (p.image) action = btn('setup', 'Layers', 'Map setup', 'wide')
   } else if (!p.rooms.length && wired) {
@@ -615,7 +619,7 @@ function assumptions(p, s, cableOnly = false) {
                 ['clearance', 'Wall clearance', 'ft'],
                 ['rackClearance', 'Rack clearance', 'ft'],
               ]) +
-              `<p class="muted">Open areas use a minimum of ${ft(c.spacing * 0.65)}. Walls and racks can require closer APs. Balanced tries to spread these pairs out.</p>`,
+              `<p class="muted">Open areas use a minimum of ${ft(c.spacing * 0.65)}. Walls and racks can require closer APs. ${layoutNames.balanced} tries to spread these pairs out.</p>`,
           ) +
             sect(
               '5 GHz link budget',

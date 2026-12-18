@@ -159,7 +159,15 @@ test('the main and preview toolbars persist through marking, equal layouts, list
   const main = bars(p, { tool: 'IDF', zoom: 1, view: 'drawing' }).layoutBar
   const empty = layoutTools({ ...p, ppm: 0, aps: [] }, {})
   for (const str of [html, main, empty])
-    for (const label of ['Balanced', 'Standard', '1 AP', '2 APs', 'Add MDF', 'Add IDF', 'AP list'])
+    for (const label of [
+      'Avantor Standard',
+      'Full Coverage',
+      '1 AP',
+      '2 APs',
+      'Add MDF',
+      'Add IDF',
+      'AP list',
+    ])
       assert.ok(str.includes(label), label)
   // Keep the toolbar inside each side panel, outside the scrolling details.
   const shell = readFileSync(new URL('../index.html', import.meta.url), 'utf8')

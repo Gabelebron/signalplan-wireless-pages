@@ -35,6 +35,7 @@ import {
   row,
   num,
   toolDefs,
+  layoutNames,
 } from './ui.mjs'
 import { inFeet, fromFeet } from './units.mjs'
 import { scaleEvidence, parseLength, mergeReferences } from './dimensions.mjs'
@@ -1294,7 +1295,7 @@ function help() {
   <li><b>Mark your rooms.</b> Choose Add MDF or Add IDF and click the map. Repeat for each room. Use Maps to switch floors or Add map to bring in another drawing. You can leave and return at any time after Shared · Saved.</li>
   <li><b>Analyze a map.</b> Analyze with AI sends this drawing, settings and instructions to OpenAI and can incur charges. A layout opens as soon as measurements are ready. Use Design & AI to run a new analysis if needed.</li>
   <li><b>Check the scale.</b> D1, D2 and similar tags identify measurements. When enough agree, a preview opens automatically after AI analysis. If asked for a distance, select a printed length and check the two endpoints, or click two points and enter the distance in feet.</li>
-  <li><b>Compare layouts.</b> Balanced tries to use fewer APs. Standard tries to fill more gaps. With the 1 AP goal, Balanced can give up to two percentage points of estimated coverage to save APs, as long as at least 97% remains covered. Mark priority areas to protect them. Review the map for gaps before applying. Choose a goal of one or two APs at each location. The 2+ APs figure shows the estimated area served by two or more APs at your signal target. Compare layouts reopens these controls without an AI request.</li>
+  <li><b>Compare layouts.</b> ${layoutNames.balanced} is our default. It aims to use fewer APs. ${layoutNames.standard} may use extra APs to fill more gaps. Mark priority areas to protect them and check the map before applying. Choose a goal of one or two APs at each location. The 2+ APs figure shows the estimated area served by two or more APs at your signal target. Compare layouts reopens these controls without an AI request.</li>
   <li><b>Check the preview.</b> Open AP list to check every mount. Blue means office and purple means warehouse. In Cabling, check the ring for the area and the center for cable status. Change the area or model to correct a guess. Corrections pin that location. Use Drawing to inspect walls and rack rows. Choose Add MDF or Add IDF and click its location on the map. Repeat for additional rooms. The preview recalculates APs and cable runs.</li>
   <li><b>Save the layout.</b> Choose Apply estimate or Apply layout. Coverage shows estimated signal. Cabling lists runs in feet. Click a run to trace tray bends and check allowances. Verify scale, mount heights, coverage and routes on site.</li>
   <li><b>Make changes.</b> After applying, choose Add IDF to mark another room. Cable lengths update and AP locations stay put. Use Compare layouts to review a new placement. Add one AP manually waits for a map click. Manually placed or moved APs stay pinned until you unpin them.</li></ol>

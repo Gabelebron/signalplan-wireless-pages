@@ -66,8 +66,11 @@ test('all preview paths default to a modest reduction and let the user compare t
     const html = layoutReview(p, { ...proposal, view: 'cabling', extraRooms: [] }, null)
     assert.ok(html.includes('data-act="density:' + proposal.density + '" class="" aria-pressed="true"'))
     assert.match(html, /Estimated coverage by layout/)
-    for (const choice of Object.values(proposal.choices))
-      assert.ok(html.includes(choice.aps.length + ' APs</strong>'))
+    const name = proposal.density === 'balanced' ? 'Avantor Standard' : 'Full Coverage'
+    assert.ok(html.includes(`<b>${name} · `))
+    assert.ok(html.includes(`<span>Avantor Standard</span><strong>${result.floor.aps.length} APs</strong>`))
+    assert.ok(html.includes(`<span>Full Coverage</span><strong>${standard.floor.aps.length} APs</strong>`))
+    assert.doesNotMatch(html, /\bBalanced\b/)
     assert.match(html, /Closest pair/)
     assert.match(html, /2\+ APs at target/)
     assert.match(html, /Apply layout/)
@@ -145,7 +148,7 @@ test('both layouts remain discoverable when their placements are identical', () 
   assert.match(html, /Both layouts use the same APs/)
 })
 
-test('Balanced rechecks a lean saved design, respects routes and rejects invalid cable runs', () => {
+test('Avantor Standard rechecks a lean saved design, respects routes and rejects invalid cable runs', () => {
   const p = sample()
   p.aps = []
   const first = calculateLayout(p)
@@ -205,6 +208,23 @@ test('small gaps never replace covered priority cells, even on a mixed floor', (
   assert.ok(result.stats.focusCount > 0)
   assert.notEqual(result.floor.aps, p.aps)
   compareCoverage(result.choices.standard.stats, result.stats)
+})
+
+test('saved layout keys still select the correct named option on the map and in review', () => {
+  const p = aisle()
+  for (const [key, label] of [
+    ['balanced', 'Avantor Standard'],
+    ['standard', 'Full Coverage'],
+  ]) {
+    for (const review of [false, true]) {
+      const html = layoutTools({ ...p, layoutDensity: key }, { density: key }, review)
+      const action = review ? 'density' : 'layoutMode'
+      const button = html.split(`data-act="${action}:${key}"`)[1].split('</button>')[0]
+      assert.match(button, /aria-pressed="true"/)
+      assert.ok(button.includes(label))
+      assert.doesNotMatch(html, /\bBalanced\b/)
+    }
+  }
 })
 
 test('both layouts have short descriptions on the workspace and in review', () => {
