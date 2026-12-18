@@ -1,6 +1,6 @@
-import { balanceSpacing } from './balance.mjs?v=17'
+import { balanceSpacing, coverageLimits } from './balance.mjs?v=19'
 import { scaleEvidence } from './dimensions.mjs'
-import { radio, editEquipment, optimize, cable, checkAll, survey } from './engine.mjs?v=17'
+import { radio, distance, editEquipment, optimize, cable, checkAll, survey } from './engine.mjs?v=17'
 
 export function featureSelection(p) {
   const a = p.suggestions
@@ -87,6 +87,34 @@ export function editProposal(proposal, index, field, value) {
   }
   return selectDensity({ ...proposal, choices: updated }, proposal.density)
 }
+// Compare the saved positions on the same scale, radio model, obstacles,
+// priorities and cable routes as this preview. Do not accept a smaller
+// count alone as evidence that a layout still works.
+function savedChoice(plan, standard, balanced) {
+  const { aps, cfg } = plan
+  if (
+    !aps.length ||
+    cfg.redundancy === 'dual' ||
+    aps.length >= standard.aps.length ||
+    aps.length > balanced.aps.length
+  )
+    return
+  const saved = evaluate(plan, aps)
+  if (
+    saved.wires.some((w) => w?.status === 'over') ||
+    aps.some(
+      (a, i) =>
+        !a.locked && (saved.issues[i].length || plan.rooms.some((r) => distance(r, a) < plan.ppm * 1.5)),
+    )
+  )
+    return
+  const { minPrimary, minSecondary } = coverageLimits(standard.stats)
+  const stats = saved.stats
+  if (stats.primary < minPrimary || stats.secondary < minSecondary) return
+  if (standard.stats.cells.some((q, i) => q.priority > 1 && q.count && !stats.cells[i].count)) return
+  return saved
+}
+
 export function calculateLayout(plan) {
   if (!plan?.ppm || !radio(plan)) return null
   const proposed = optimize(plan)
@@ -97,16 +125,13 @@ export function calculateLayout(plan) {
   if (!originalStats) return null
   const balanced = balanceSpacing(floor, originalStats, byMount)
   const original = evaluate(floor, floor.aps, originalStats)
-  // Both modes stay selectable even if the solver found no safe change.
-  const sameLayout = balanced === floor.aps
-  const choices = {
-    standard: original,
-    balanced: sameLayout ? original : evaluate(floor, balanced),
-  }
-  const matchesSaved = (aps) =>
-    aps.length === plan.aps.length && aps.every((q, i) => q.x === plan.aps[i].x && q.y === plan.aps[i].y)
-  const mode = plan.layoutDensity ?? (!sameLayout && matchesSaved(original.aps) ? 'standard' : 'balanced')
-  return selectDensity({ floor, choices, sameLayout, unwired: proposed.unwired }, mode)
+  const trimmed = balanced === floor.aps ? original : evaluate(floor, balanced)
+  const choices = { standard: original, balanced: savedChoice(plan, original, trimmed) ?? trimmed }
+  const sameLayout = choices.balanced === original
+  return selectDensity(
+    { floor, choices, sameLayout, unwired: proposed.unwired },
+    plan.layoutDensity ?? 'balanced',
+  )
 }
 
 // Both previews come from the same floor. Changing density never requests a

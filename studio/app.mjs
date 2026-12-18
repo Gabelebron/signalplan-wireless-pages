@@ -577,7 +577,7 @@ function calculateInBackground(plan, signal) {
       }
     }
     try {
-      worker = new Worker(new URL('./placement-worker.mjs?v=17', import.meta.url), { type: 'module' })
+      worker = new Worker(new URL('./placement-worker.mjs?v=19', import.meta.url), { type: 'module' })
       signal.addEventListener('abort', cancel, { once: true })
       worker.onmessage = ({ data }) => finish(data.layout, data.error)
       worker.onerror = (e) => {
@@ -610,7 +610,14 @@ async function autoPlan(extraRooms, view = 'coverage', goal, mode) {
     return notify('Confirm one printed distance before placing APs.')
   }
   const pins = previous?.floor.aps.filter((a) => a.locked) ?? resume?.pins
-  if (pins) plan.aps = pins
+  if (pins) {
+    // Keep the original alternative available when changing rooms or goals.
+    // A correction at a new position takes precedence over that alternative.
+    const matches = (a, b) => a.id === b.id && a.x === b.x && a.y === b.y
+    plan.aps = pins.every((pin) => plan.aps.some((a) => matches(a, pin)))
+      ? plan.aps.map((a) => pins.find((pin) => matches(a, pin)) ?? a)
+      : pins
+  }
   if (extraRooms.length) {
     plan.rooms = [...plan.rooms]
     extraRooms = extraRooms.map((q) => {
@@ -1287,7 +1294,7 @@ function help() {
   <li><b>Mark your rooms.</b> Choose Add MDF or Add IDF and click the map. Repeat for each room. Use Maps to switch floors or Add map to bring in another drawing. You can leave and return at any time after Shared · Saved.</li>
   <li><b>Analyze a map.</b> Analyze with AI sends this drawing, settings and instructions to OpenAI and can incur charges. A layout opens as soon as measurements are ready. Use Design & AI to run a new analysis if needed.</li>
   <li><b>Check the scale.</b> D1, D2 and similar tags identify measurements. When enough agree, a preview opens automatically after AI analysis. If asked for a distance, select a printed length and check the two endpoints, or click two points and enter the distance in feet.</li>
-  <li><b>Compare layouts.</b> Standard shows the initial design. Balanced tries to reduce the AP count and spread out close pairs. Choose a goal of one or two APs at each location. The 2+ APs figure shows the estimated area served by two or more APs at your signal target. Compare layouts reopens these controls without an AI request.</li>
+  <li><b>Compare layouts.</b> Balanced tries to use fewer APs. Standard tries to fill more gaps. With the 1 AP goal, Balanced can give up to two percentage points of estimated coverage to save APs, as long as at least 97% remains covered. Mark priority areas to protect them. Review the map for gaps before applying. Choose a goal of one or two APs at each location. The 2+ APs figure shows the estimated area served by two or more APs at your signal target. Compare layouts reopens these controls without an AI request.</li>
   <li><b>Check the preview.</b> Open AP list to check every mount. Blue means office and purple means warehouse. In Cabling, check the ring for the area and the center for cable status. Change the area or model to correct a guess. Corrections pin that location. Use Drawing to inspect walls and rack rows. Choose Add MDF or Add IDF and click its location on the map. Repeat for additional rooms. The preview recalculates APs and cable runs.</li>
   <li><b>Save the layout.</b> Choose Apply estimate or Apply layout. Coverage shows estimated signal. Cabling lists runs in feet. Click a run to trace tray bends and check allowances. Verify scale, mount heights, coverage and routes on site.</li>
   <li><b>Make changes.</b> After applying, choose Add IDF to mark another room. Cable lengths update and AP locations stay put. Use Compare layouts to review a new placement. Add one AP manually waits for a map click. Manually placed or moved APs stay pinned until you unpin them.</li></ol>
@@ -1997,6 +2004,21 @@ map.addEventListener('pointerup', (e) => {
   }
 })
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const hint = [...(modal.open ? modal : $('layoutBar')).querySelectorAll('.modeHint')].find(
+      (el) => !el.hidden && getComputedStyle(el).visibility === 'visible',
+    )
+    if (hint) {
+      e.preventDefault()
+      hint.hidden = true
+      const resetHint = () => {
+        hint.hidden = false
+      }
+      hint.parentElement.addEventListener('mouseleave', resetHint, { once: true })
+      hint.parentElement.addEventListener('focusout', resetHint, { once: true })
+      return
+    }
+  }
   if (!p || modal.open || e.target.closest('input,textarea,select')) return
   const key = e.key.toLowerCase()
   if (e.ctrlKey || e.metaKey) {

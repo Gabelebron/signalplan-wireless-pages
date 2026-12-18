@@ -32,6 +32,17 @@ export function previewDrawing(preview) {
   return `<svg id="proposalMap" role="img" aria-label="Proposed ${view} map with ${floor.aps.length} access points" viewBox="${box}" class="${marking ? 'locating' : ''}">${svg}</svg>`
 }
 
+function layoutMetrics(preview) {
+  const { choices, density, stats, floor } = preview
+  if (!choices?.balanced?.stats || !choices?.standard?.stats)
+    return `<div class="previewMetrics" aria-live="polite"><div><strong>${floor.aps.length}</strong>Proposed APs</div><div><strong>${percent(stats.primary, stats.n)}</strong>Est. coverage</div></div>`
+  const card = (key, name) => {
+    const { aps, stats } = choices[key]
+    return `<div aria-current="${key === density}"><span>${name}</span><strong>${aps.length} AP${aps.length === 1 ? '' : 's'}</strong>${percent(stats.primary, stats.n)} coverage</div>`
+  }
+  return `<div class="layoutMetrics" aria-live="polite" role="group" aria-label="Estimated coverage by layout">${card('balanced', 'Balanced')}${card('standard', 'Standard')}</div>`
+}
+
 function densityPanel(preview, original) {
   const { floor, stats } = preview
   let pair
@@ -80,7 +91,9 @@ export function layoutReview(original, preview, before) {
   const lengths = wires.map((w) => w?.total).filter(Number.isFinite)
   const estimate = !original.ppm ? scaleEvidence(original) : null
   const warnScale = estimate?.blocked || /estimate/i.test(p.source)
-  const signal = percent(stats.primary, stats.n)
+  const samePositions =
+    original.aps.length === n &&
+    original.aps.every((a) => p.aps.some((b) => a.id === b.id && a.x === b.x && a.y === b.y))
   const tabs = [
     ['coverage', 'Radio', 'Coverage'],
     ['cabling', 'Cable', 'Cabling'],
@@ -157,7 +170,7 @@ export function layoutReview(original, preview, before) {
           preview.listOpen
             ? `<div class="densityTitle"><b>Proposed APs</b>${btn('previewList', '', 'Back to summary', 'link')}</div>${warnScale ? note('Verify the estimated scale before applying.', 'warn') : ''}${apInventory(p, preview, true)}`
             : `<div class="previewModel">${useArea(c) ? 'By area · AP-635 / AP-634' : 'Aruba ' + esc(c.model)} · ${esc(mapTitle(p))}</div>
-        <div class="previewMetrics" aria-live="polite"><div><strong>${n}</strong>Proposed APs</div><div><strong>${signal}</strong>Est. coverage</div></div>
+        ${layoutMetrics(preview)}
         ${estimate?.assumed || /assumes millimeters/i.test(p.source) ? note('Assuming millimeters · ' + sizeText(p) + '. Verify a printed distance and the outline before applying.', 'warn') : ''}
         ${areaSummary(p)}${densityPanel(preview, original)}
         <div class="roomCheck">
@@ -192,13 +205,13 @@ export function layoutReview(original, preview, before) {
         <div class="previewLinks">${btn('reviewScale', 'Ruler', 'Check scale', 'link')}${original.suggestions ? btn('reviewFeatures', 'Layers', 'Review features', 'link') : ''}</div>
         </div>
         ${warning}
-        <details class="previewDetails"><summary>How do the layouts differ?</summary><p>Standard shows the initial placement. Balanced spreads close pairs and removes APs where coverage allows. The coverage goal asks for one or two APs at the target signal in each location. Check the predicted percentages before applying.</p></details>
+        <details class="previewDetails"><summary>How do the layouts differ?</summary><p>Balanced tries to use fewer APs. Standard tries to fill more gaps. With the 1 AP goal, Balanced can accept up to two percentage points less estimated coverage if at least 97% remains. It protects priority areas. With the 2 APs goal, it keeps both signals wherever Standard reached both. Check the map for gaps before applying.</p></details>
         <details class="previewDetails"><summary>Planning details</summary>${details}</details>
         ${reviewNotes(p, false)}`
         }
       </div>
       <div class="previewActions">
-        ${original.aps.length ? '<p>Replaces unpinned APs and their routes. You can undo this.</p>' : ''}
+        ${samePositions ? '<p>Keeps your saved AP positions.</p>' : original.aps.length ? '<p>Replaces unpinned APs and their routes. You can undo this.</p>' : ''}
         ${warnScale ? '<p class="mobileScale">Estimated scale · Verify a long distance on site.</p>' : ''}
         <div class="split">${btn('close', '', 'Cancel')}${btn('apply', 'Check', estimate ? 'Apply estimate' : 'Apply layout', 'primary', marking ? 'disabled' : '')}</div>
       </div>

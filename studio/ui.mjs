@@ -183,14 +183,22 @@ export function layoutTools(p, s, review = false) {
   const ready = review || readyForPreview(p)
   const state = (on) =>
     `aria-pressed="${!!on}"${!ready ? ' disabled title="Confirm a distance to preview layouts"' : ''}`
-  const mode = (key, label) =>
-    btn(
+  const mode = (key, label) => {
+    const id = `${review ? 'review' : 'map'}-${key}-hint`
+    const help =
+      key === 'balanced'
+        ? 'Tries to use fewer APs. Small gaps are possible.'
+        : 'Tries to fill more gaps, even if it takes extra APs.'
+    const count = review && s.choices?.[key] ? ` <strong>${s.choices[key].aps.length}</strong>` : ''
+    const button = btn(
       (review ? 'density:' : 'layoutMode:') + key,
       '',
-      label + (review && s.choices?.[key] ? ` <strong>${s.choices[key].aps.length}</strong>` : ''),
+      label + count,
       '',
-      state(density === key),
+      `aria-pressed="${density === key}" aria-describedby="${id}"${ready ? '' : ' disabled'}`,
     )
+    return `<span class="modeChoice">${button}<span class="modeHint" id="${id}" role="tooltip">${help}${ready ? '' : ' Confirm a distance first.'}</span></span>`
+  }
   const target = (key, label) =>
     btn((review ? 'goal:' : 'layoutGoal:') + key, '', label, '', state(goal === key))
   const room = (type) =>
@@ -246,7 +254,7 @@ export function apInventory(p, s, review = false) {
   if (!p.aps.length)
     return (
       note(
-        'No APs on this map yet. Confirm the scale, then choose a layout at the top of this panel, or use Analyze with AI.',
+        'No APs on this map yet. Confirm the scale, then choose a layout at the top of this panel or use Analyze with AI.',
       ) + btn('tool:aps', 'Wifi', 'Add one AP manually', 'wide')
     )
   const all = p.aps.map((a) => equipment(p, a))
@@ -481,7 +489,14 @@ function overview(p, s) {
               : '') +
             (c.redundancy === 'dual' ? row('Coverage goal', '2 APs at target') : '') +
             `<button class="detail" data-act="settings">${icon('Activity', 14)}5 GHz · ${c.target} dBm target${icon('ChevronRight', 14)}</button>` +
-            (warning ? btn('issues', 'TriangleAlert', warning + ' mounts to review', 'warning wide') : ''),
+            (warning
+              ? btn(
+                  'issues',
+                  'TriangleAlert',
+                  warning + (warning === 1 ? ' mount to review' : ' mounts to review'),
+                  'warning wide',
+                )
+              : ''),
           t ? tabButton('layer', s.layer === 'gaps' ? 'Show all' : 'View gaps') : '',
         ) +
         sect(

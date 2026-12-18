@@ -6,6 +6,7 @@ import { balanceSpacing } from '../studio/balance.mjs'
 import { survey, distance, checkAll, cable } from '../studio/engine.mjs'
 import { selectDensity, calculateLayout } from '../studio/planning.mjs'
 import { sample } from '../studio/sample.mjs'
+import { layoutTools } from '../studio/ui.mjs'
 
 function aisle() {
   const p = makePlan('Aisle', 380, 260)
@@ -26,8 +27,16 @@ function balance(p) {
 
 function compareCoverage(original, balanced, goal = 1) {
   assert.equal(original.n, balanced.n)
-  assert.ok(balanced.cells.every((q, i) => q.count >= Math.min(original.cells[i].count, goal)))
-  assert.ok(original.secondary - balanced.secondary <= Math.min(0.07 * original.n, 0.1 * original.secondary))
+  if (goal === 2) {
+    assert.ok(balanced.cells.every((q, i) => q.count >= Math.min(original.cells[i].count, 2)))
+  } else {
+    assert.ok(balanced.primary >= Math.min(original.primary, Math.ceil(0.97 * original.n)))
+    assert.ok(original.primary - balanced.primary <= 0.02 * original.n)
+    assert.ok(
+      original.secondary - balanced.secondary <= Math.min(0.15 * original.n, 0.2 * original.secondary),
+    )
+    assert.ok(balanced.cells.every((q, i) => q.priority <= 1 || !original.cells[i].count || q.count))
+  }
   assert.ok(balanced.focusCount >= original.focusCount)
 }
 
@@ -39,8 +48,11 @@ test('all preview paths default to a modest reduction and let the user compare t
   const standard = selectDensity(result, 'standard')
   assert.equal(standard.density, 'standard')
   const difference = standard.floor.aps.length - result.floor.aps.length
-  assert.ok(difference > 0 && difference <= Math.round(0.15 * standard.floor.aps.length))
+  assert.ok(difference > 0 && difference <= Math.round(0.2 * standard.floor.aps.length))
   compareCoverage(standard.stats, result.stats)
+  for (const [i, q] of result.stats.cells.entries()) {
+    if (standard.stats.cells[i].count && !q.count) assert.ok(q.db >= p.cfg.target - 5)
+  }
   for (const proposal of [standard, result]) {
     const { floor } = proposal
     validate(floor)
@@ -53,6 +65,9 @@ test('all preview paths default to a modest reduction and let the user compare t
     assert.equal(proposal.stats.primary, survey(floor).primary)
     const html = layoutReview(p, { ...proposal, view: 'cabling', extraRooms: [] }, null)
     assert.ok(html.includes('data-act="density:' + proposal.density + '" class="" aria-pressed="true"'))
+    assert.match(html, /Estimated coverage by layout/)
+    for (const choice of Object.values(proposal.choices))
+      assert.ok(html.includes(choice.aps.length + ' APs</strong>'))
     assert.match(html, /Closest pair/)
     assert.match(html, /2\+ APs at target/)
     assert.match(html, /Apply layout/)
@@ -128,4 +143,80 @@ test('both layouts remain discoverable when their placements are identical', () 
   assert.match(html, /density:standard/)
   assert.match(html, /density:balanced/)
   assert.match(html, /Both layouts use the same APs/)
+})
+
+test('Balanced rechecks a lean saved design, respects routes and rejects invalid cable runs', () => {
+  const p = sample()
+  p.aps = []
+  const first = calculateLayout(p)
+  assert.ok(first.stats.primary >= first.stats.n * 0.97)
+  assert.ok(first.floor.aps.length < first.choices.standard.aps.length)
+  const saved = structuredClone(first.floor)
+  const ap = saved.aps[0]
+  ap.id = 401
+  ap.room = cable(saved, ap).room.id
+  ap.via = cable(saved, ap).points.slice(1, -1)
+  const before = structuredClone(saved)
+  const review = calculateLayout(saved)
+  assert.equal(review.choices.balanced.aps, saved.aps)
+  assert.deepEqual(review.floor.aps, before.aps)
+  assert.deepEqual(saved, before)
+  assert.equal(review.wires[0].manual, true)
+  assert.match(
+    layoutReview(saved, { ...review, view: 'coverage', extraRooms: [] }),
+    /Keeps your saved AP positions/,
+  )
+  ap.via = [
+    { x: saved.w, y: saved.h },
+    { x: 0, y: 0 },
+  ]
+  assert.equal(cable(saved, ap).status, 'over')
+  const rewired = calculateLayout(saved)
+  assert.notEqual(rewired.floor.aps, saved.aps)
+  assert.ok(rewired.wires.every((w) => w.status !== 'over'))
+})
+
+test('a weak saved floor cannot set the AP count for a new calculation', () => {
+  const p = sample()
+  p.aps = p.aps.slice(0, 2)
+  const result = calculateLayout(p)
+  assert.ok(result.floor.aps.length > 2)
+  assert.ok(result.stats.primary / result.stats.n > 0.97)
+  const boundary = makePlan('Limited reach', 1300, 520)
+  boundary.ppm = 10
+  boundary.cfg.channelLimit = 43
+  boundary.rooms = [{ id: 'MDF1', x: 160, y: 230 }]
+  const restricted = calculateLayout(boundary)
+  const standard = restricted.choices.standard.stats
+  assert.ok(standard.primary < standard.n * 0.97)
+  assert.ok(restricted.stats.cells.every((q, i) => q.count || !standard.cells[i].count))
+})
+
+test('small gaps never replace covered priority cells, even on a mixed floor', () => {
+  const p = sample()
+  p.aps = []
+  const first = calculateLayout(p)
+  const gap = first.stats.cells.find((q, i) => !q.count && first.choices.standard.stats.cells[i].count)
+  assert.ok(gap)
+  p.zones = [{ x: gap.x - 1, y: gap.y - 1, w: 2, h: 2 }]
+  p.aps = first.floor.aps
+  const result = calculateLayout(p)
+  assert.ok(result.choices.standard.stats.focusCount > 0)
+  assert.ok(result.stats.focusCount > 0)
+  assert.notEqual(result.floor.aps, p.aps)
+  compareCoverage(result.choices.standard.stats, result.stats)
+})
+
+test('both layouts have short descriptions on the workspace and in review', () => {
+  const p = aisle()
+  for (const review of [false, true]) {
+    const html = layoutTools(p, {}, review)
+    for (const name of ['balanced', 'standard']) {
+      const id = (review ? 'review' : 'map') + '-' + name + '-hint'
+      assert.ok(html.includes('aria-describedby="' + id + '"'))
+      assert.ok(html.includes('id="' + id + '" role="tooltip"'))
+    }
+    assert.match(html, /fewer APs/)
+    assert.match(html, /fill more gaps/)
+  }
 })
