@@ -28,7 +28,7 @@ export function layoutReview(original, preview, before) {
   const crossing = wires.filter((w) => w?.crossing).length
   const lengths = wires.map((w) => w?.total).filter(Number.isFinite)
   const estimate = !original.ppm ? scaleEvidence(original) : null
-  const warnScale = estimate?.blocked || /NTS estimate/i.test(p.source)
+  const warnScale = estimate?.blocked || /estimate/i.test(p.source)
   const signal = percent(stats.primary, stats.n)
   const tabs = [
     ['coverage', 'Radio', 'Coverage'],
@@ -130,8 +130,8 @@ export function layoutReview(original, preview, before) {
         ${row('Floor estimate', sizeText(p))}
         ${row('Walls / rack rows', p.walls.length + ' / ' + p.racks.length)}
         <p>${esc(p.source)}${estimate ? ' · ' + (100 * estimate.spread).toFixed(1) + '% spread' : ''}</p>
-        ${estimate?.supplemental ? '<p>Used the consistent PDF spans. Kept ' + estimate.supplemental + ' other readings for review.</p>' : ''}
-        ${warnScale ? '<p class="scaleCaution">The sheet has a scale warning. Verify a long distance on site before installation.</p>' : ''}
+        ${estimate?.supplemental ? '<p>Excluded ' + estimate.supplemental + ' other reading' + (estimate.supplemental === 1 ? '' : 's') + ' from the scale.</p>' : ''}
+        ${warnScale ? '<p class="scaleCaution">' + (estimate?.blocked ? 'The sheet has a scale warning.' : 'Scale is estimated.') + ' Verify a long distance on site before installation.</p>' : ''}
         <div class="previewLinks">${btn('reviewScale', 'Ruler', 'Check scale', 'link')}${original.suggestions ? btn('reviewFeatures', 'Layers', 'Review features', 'link') : ''}</div>
         </div>
         ${warning}

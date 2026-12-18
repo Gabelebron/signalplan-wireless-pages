@@ -2,7 +2,8 @@ import { brief, rackStyle, notesOK } from './preferences.mjs'
 import { hosted, hostedRead } from './team.mjs'
 import { online, relayRead, startHost, stopHost } from './relay.mjs'
 import { distance, box, validOutline, area, inside } from './engine.mjs'
-import { parseLength, uniqueReferences, drawingMask, readDimensions } from './dimensions.mjs'
+import { printedRegions, regionSheet, regionLabel } from './regions.mjs'
+import { parseLength, uniqueReferences, drawingMask, readDimensions, scaleEvidence } from './dimensions.mjs'
 
 const bridge = 'http://127.0.0.1:8765/'
 let session
@@ -157,21 +158,44 @@ export function observations(p, raw) {
   }
 }
 
-async function recognize(source, progress, signal) {
+async function recognize(source, progress, signal, regions) {
   const { default: OCR } = await import('./ocr/tesseract.esm.min.js')
   const asset = (file) => new URL('./studio/ocr/' + file, document.baseURI).href
+  let pass,
+    previous = -1
   const worker = await OCR.createWorker('eng', 1, {
+    logger({ status, progress: fraction }) {
+      if (signal.aborted || !pass || status !== 'recognizing text' || !Number.isFinite(fraction)) return
+      const percent = Math.round(fraction * 100)
+      if (percent === previous) return
+      previous = percent
+      progress(pass + ' · ' + percent + '%')
+    },
     workerPath: asset('worker.min.js'),
     corePath: asset('tesseract-core-lstm.wasm.js'),
     langPath: asset(''),
     workerBlobURL: false,
   })
   const labels = []
+  // Terminating the worker releases the raster immediately on cancel. Its
+  // recognition promise can remain pending, so explicitly settle the wait.
+  let stop
+  const stopped = new Promise((resolve) => {
+    stop = () => resolve(null)
+  })
+  signal.addEventListener('abort', stop, { once: true })
   try {
+    if (signal.aborted) return []
     await worker.setParameters({ tessedit_pageseg_mode: OCR.PSM.SPARSE_TEXT })
-    for (const rotated of [false, true]) {
+    for (const rotated of regions ? [false] : [false, true]) {
       if (signal.aborted) break
-      progress(rotated ? 'Checking vertical labels…' : 'Reading distances on this device…')
+      pass = regions
+        ? 'Reading dimension lines'
+        : rotated
+          ? 'Step 2 of 2 · Reading vertical labels'
+          : 'Step 1 of 2 · Reading horizontal labels'
+      previous = -1
+      progress(pass + '…')
       let canvas = source
       if (rotated) {
         canvas = document.createElement('canvas')
@@ -181,7 +205,9 @@ async function recognize(source, progress, signal) {
         ctx.setTransform(0, 1, -1, 0, source.height, 0)
         ctx.drawImage(source, 0, 0)
       }
-      const { data } = await worker.recognize(canvas, {}, { blocks: true, text: true })
+      const result = await Promise.race([worker.recognize(canvas, {}, { blocks: true, text: true }), stopped])
+      if (!result || signal.aborted) break
+      const { data } = result
       for (const block of data.blocks || [])
         for (const paragraph of block.paragraphs || [])
           for (const line of paragraph.lines || []) {
@@ -199,6 +225,11 @@ async function recognize(source, progress, signal) {
                   right = group.at(-1).bbox.x1
                 const top = Math.min(...group.map((w) => w.bbox.y0)),
                   bottom = Math.max(...group.map((w) => w.bbox.y1))
+                if (regions) {
+                  const mapped = regionLabel(regions, left, right, top, bottom, label)
+                  if (mapped) found = mapped
+                  continue
+                }
                 const x = (left + right) / 2,
                   y = (top + bottom) / 2
                 found = {
@@ -215,6 +246,7 @@ async function recognize(source, progress, signal) {
           }
     }
   } finally {
+    signal.removeEventListener('abort', stop)
     await worker.terminate()
   }
   return labels
@@ -229,7 +261,21 @@ export async function readLocal(p, progress, signal) {
   canvas.height = Math.round(p.h * factor)
   const ctx = canvas.getContext('2d')
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-  const raster = drawingMask(ctx.getImageData(0, 0, canvas.width, canvas.height))
+  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
+  const raster = drawingMask(pixels)
+  if (p.suggestions?.enclosed && factor === 1 && !signal.aborted) {
+    progress('Locating dimension lines inside the floor…')
+    const regions = printedRegions(pixels, raster, p.outline)
+    if (regions.length >= 4) {
+      const labels = await recognize(regionSheet(canvas, regions), progress, signal, regions)
+      if (signal.aborted) return null
+      const references = readDimensions(raster, labels, 'OCR')
+      const ev = scaleEvidence({ ...p, references })
+      if (ev?.scanEstimate && ev.canPreview)
+        return { references, labels: [...new Set(labels.map((t) => t.label))].slice(0, 30) }
+    }
+  }
+  if (signal.aborted) return null
   const labels = await recognize(canvas, progress, signal)
   if (signal.aborted) return null
   const references = readDimensions(raster, labels, 'OCR')

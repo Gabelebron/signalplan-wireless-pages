@@ -1,4 +1,4 @@
-import { distance } from './engine.mjs'
+import { distance, inside } from './engine.mjs'
 import { fromFeet } from './units.mjs'
 
 // Require a length unit. Drawing IDs, areas, grid numbers, ratios and room numbers are not lengths.
@@ -96,6 +96,10 @@ export function drawingMask({ data, width, height }) {
 // Follow the dimension stroke on BOTH sides of the text. A long wall alone is
 // insufficient evidence. Check for extension marks at both ends and centering.
 export function matchLabel(raster, label, origin = 'PDF') {
+  if (!parseLength(label.label)) return null
+  return traceDimension(raster, label, origin)
+}
+export function traceDimension(raster, label, origin) {
   const { mask, width, height } = raster
   const { vertical, h, w } = label
   const along = vertical ? height : width,
@@ -108,7 +112,7 @@ export function matchLabel(raster, label, origin = 'PDF') {
     skip = Math.round(w / 2 + Math.max(1, h * 0.08))
   const tick = Math.max(3, Math.round(h * 0.32)),
     gap = Math.max(2, Math.round(h * 0.16))
-  if (!(h >= 3 && h <= 120 && w > 1 && w < along) || !parseLength(label.label)) return null
+  if (!(h >= 3 && h <= 120 && w > 1 && w < along)) return null
   function trace(row, dir) {
     let blank = 0,
       last = 0,
@@ -201,8 +205,49 @@ export function readDimensions(raster, labels, origin) {
   )
 }
 
+// A scanned plan may have many short, independently dimensioned aisles, and
+// a few missing decimal points. Score them in pixels, where the endpoint
+// rounding error occurs. Never promote this estimate to automatic calibration.
+function scanConsensus(refs, p) {
+  const outline = p.suggestions?.boundary || p.outline
+  if (!outline?.length) return null
+  // OCR has measured endpoints on the original raster. Do not let extra
+  // generated readings either swamp the measured group or create agreement.
+  const candidates = uniqueReferences(
+    refs.filter(
+      (r) =>
+        r.origin === 'OCR' &&
+        r.span >= 48 &&
+        inside({ x: (r.a.x + r.b.x) / 2, y: (r.a.y + r.b.y) / 2 }, outline),
+    ),
+  )
+  if (candidates.length < 4) return null
+  const matches = (r, scale) => Math.abs(r.span - parseLength(r.label) * scale) <= 1.25 + r.span * 0.018
+  const median = (group) => {
+    const values = group.map((r) => r.ppm).sort((a, b) => a - b)
+    return (values[Math.floor(values.length / 2)] + values[Math.floor((values.length - 1) / 2)]) / 2
+  }
+  const best = candidates
+    .map((base) => candidates.filter((r) => matches(r, base.ppm)))
+    .sort((a, b) => b.length - a.length)[0]
+  const group = candidates.filter((r) => matches(r, median(best)))
+  if (group.length < 4 || group.length < candidates.length * 0.65) return null
+  const vertical = group.filter((r) => Math.abs(r.b.x - r.a.x) < 0.08 * r.span)
+  const horizontal = group.filter((r) => Math.abs(r.b.y - r.a.y) < 0.08 * r.span)
+  if (!vertical.length || !horizontal.length || horizontal.length + vertical.length !== group.length)
+    return null
+  // Matching labels on only one symbol or a repeated string of the same
+  // dimension are not an independent measurement of the floor.
+  if (Math.max(...group.map((r) => r.span)) < 1.2 * Math.min(...group.map((r) => r.span))) return null
+  if (!group.some((a) => group.some((b) => distance(a.a, b.a) > 0.15 * Math.max(p.w, p.h)))) return null
+  const scale = median(group)
+  if (!group.every((r) => matches(r, scale)) || Math.abs(median(vertical) / median(horizontal) - 1) > 0.03)
+    return null
+  return group
+}
+
 // Keep import calibration strict. A planning preview may separately use a
-// consistent set of long, native dimensions, subject to explicit approval.
+// set of corroborated lengths, subject to explicit approval.
 export function scaleEvidence(p) {
   const refs = (p.references || []).map((r) => ({
     ...r,
@@ -231,13 +276,17 @@ export function scaleEvidence(p) {
     const matches = refs.filter((r) => r.ppm >= base.ppm && r.ppm <= base.ppm * (1 + tolerance))
     if (matches.length > group.length) group = matches
   }
+  const blocked =
+    !!(
+      p.scaleHint?.warning &&
+      /variable|multiple|unscaled view|not to scale|\bN\.?T\.?S\b/i.test(p.scaleHint.warning)
+    ) || !!p.variableScale
+  const scan = !pdf.length && !blocked ? scanConsensus(refs, p) : null
   if (strongPDF) group = pdf
+  else if (scan) group = scan
   const ppm = ratioOf(group)
   const spread = spreadOf(group)
-  const conflict = (!strongPDF && group.length !== refs.length) || ratioConflict(ppm)
-  const blocked =
-    !!(p.scaleHint?.warning && /variable|multiple|unscaled view/i.test(p.scaleHint.warning)) ||
-    !!p.variableScale
+  const conflict = (!strongPDF && !scan && group.length !== refs.length) || ratioConflict(ppm)
   const independent = group.some((r, i) =>
     group
       .slice(i + 1)
@@ -259,7 +308,7 @@ export function scaleEvidence(p) {
     !conflict &&
     independent &&
     Math.max(p.w, p.h) / ppm < 10000 &&
-    group.every((r) => r.span >= 90) &&
+    (!!scan || group.every((r) => r.span >= 90)) &&
     (!blocked || (strongPDF && p.planPanel === true))
   const source =
     [...new Set(group.map((r) => r.origin))].join(' + ') +
@@ -277,6 +326,7 @@ export function scaleEvidence(p) {
     auto,
     canPreview,
     source,
-    supplemental: strongPDF ? refs.length - pdf.length : 0,
+    scanEstimate: !!scan,
+    supplemental: strongPDF || scan ? refs.length - group.length : 0,
   }
 }

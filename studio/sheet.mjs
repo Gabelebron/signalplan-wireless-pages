@@ -1,4 +1,6 @@
-import { bounds, rectPoints } from './engine.mjs'
+import { bounds, rectPoints, inside } from './engine.mjs'
+import { monochromeFloor } from './footprint.mjs'
+import { rackStyle } from './preferences.mjs'
 import { drawingMask, pdfLabels, readDimensions, scaleEvidence, parseLength } from './dimensions.mjs'
 
 // Separate captioned floor plans from rack elevations, sections and the title block.
@@ -210,6 +212,7 @@ export function omitDimensionLines(suggestions, refs, w, h) {
       }),
   )
   if (walls.length === suggestions.walls.length) return suggestions
+  if (suggestions.enclosed) return { ...suggestions, walls }
   const points = [...walls.flatMap((l) => [l.a, l.b]), ...suggestions.racks.flatMap(rectPoints)]
   const b = points.length ? bounds(points) : null
   return {
@@ -218,11 +221,55 @@ export function omitDimensionLines(suggestions, refs, w, h) {
     outline: b && b.w > w * 0.3 && b.h > h * 0.3 ? rectPoints(b) : suggestions.outline,
   }
 }
+// Older imports can have the sheet border as the suggested floor. Only
+// revisit the original automatic outline, never a traced or planned floor.
+function canRecheck(p) {
+  const old = p.suggestions
+  return (
+    !p.ppm &&
+    !p.aps.length &&
+    !p.walls.length &&
+    !p.racks.length &&
+    !p.omit?.length &&
+    !p.zones?.length &&
+    !old?.boundary &&
+    !old?.rooms?.length &&
+    !old?.zones?.length &&
+    !old?.omit?.length &&
+    !p.planPanel &&
+    !old?.ai &&
+    !old?.enclosed &&
+    old?.racks?.length >= 4 &&
+    JSON.stringify(old.outline) === JSON.stringify(p.outline)
+  )
+}
+export function refineUnscaled(p, pixels) {
+  if (!canRecheck(p)) return p
+  const field = monochromeFloor(pixels, p.suggestions)
+  if (!field || p.rooms.some((r) => !inside(r, field.outline))) return p
+  const suggestions = omitDimensionLines(field, p.references || [], p.w, p.h)
+  for (const r of suggestions.racks) Object.assign(r, rackStyle(p.cfg))
+  return { ...p, suggestions, outline: field.outline }
+}
+export async function recheckDrawing(p) {
+  if (!p.image || !canRecheck(p) || Math.max(p.w, p.h) > 4096) return p
+  const image = new Image()
+  image.src = p.image
+  await image.decode()
+  const canvas = document.createElement('canvas')
+  canvas.width = p.w
+  canvas.height = p.h
+  const ctx = canvas.getContext('2d')
+  ctx.drawImage(image, 0, 0, p.w, p.h)
+  return refineUnscaled(p, ctx.getImageData(0, 0, p.w, p.h))
+}
+
 export function sheetFeatures(canvas, suggestions, refs, marks = []) {
   const w = canvas.width,
     h = canvas.height
-  const field = coloredRows(canvas.getContext('2d').getImageData(0, 0, w, h), refs)
-  if (!field) return omitDimensionLines(suggestions, refs, w, h)
+  const pixels = canvas.getContext('2d').getImageData(0, 0, w, h)
+  const field = coloredRows(pixels, refs)
+  if (!field) return omitDimensionLines(monochromeFloor(pixels, suggestions) || suggestions, refs, w, h)
   if (!field.outline) return { ...suggestions, racks: field.racks }
   const { black, outline, racks } = field,
     box = bounds(outline)

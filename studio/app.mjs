@@ -37,7 +37,7 @@ import {
 } from './ui.mjs'
 import { inFeet, fromFeet } from './units.mjs'
 import { scaleEvidence, parseLength, uniqueReferences } from './dimensions.mjs'
-import { omitDimensionLines } from './sheet.mjs'
+import { omitDimensionLines, recheckDrawing } from './sheet.mjs'
 import { paired, connect, disconnect, readAI, readLocal } from './analysis.mjs'
 import { download, report, csv } from './storage.mjs'
 import {
@@ -246,8 +246,10 @@ function fit() {
 }
 function fitPlan(showScale = false) {
   fit()
-  if (!p.planPanel) return
-  const refs = showScale ? (p.references || []).flatMap((r) => [r.a, r.b]) : []
+  const evidence = showScale ? scaleEvidence(p) : null
+  if (!p.planPanel && !p.suggestions?.enclosed && !evidence?.scanEstimate) return
+  const visible = evidence?.supplemental ? evidence.group : p.references || []
+  const refs = showScale ? visible.flatMap((r) => [r.a, r.b]) : []
   const b = bounds([...p.outline, ...refs]),
     target = fitBox(p, stage, 1, s.pan)
   const rect = stage.getBoundingClientRect()
@@ -256,6 +258,12 @@ function fitPlan(showScale = false) {
   s.zoom = clamp(0.88 * Math.min((w * target.unit) / b.w, (h * target.unit) / b.h), 1, 6)
   const newBox = fitBox(p, stage, s.zoom, s.pan)
   s.pan = { x: b.x + b.w / 2 - p.w / 2, y: b.y + b.h / 2 - p.h / 2 + 8 * newBox.unit }
+}
+async function readFloor(id) {
+  const item = await sharedRead(id)
+  // Refinement is a view-time suggestion. Reading a project never writes it.
+  const plan = await recheckDrawing(item.plan).catch(() => item.plan)
+  return { ...item, plan }
 }
 function openPlan(plan, fresh = false, version = 0) {
   s.reviewFor = s.previewFor = null
@@ -528,7 +536,7 @@ function calculateInBackground(plan, signal) {
       }
     }
     try {
-      worker = new Worker(new URL('./placement-worker.mjs?v=10', import.meta.url), { type: 'module' })
+      worker = new Worker(new URL('./placement-worker.mjs?v=12', import.meta.url), { type: 'module' })
       signal.addEventListener('abort', cancel, { once: true })
       worker.onmessage = ({ data }) => finish(data.layout, data.error)
       worker.onerror = (e) => {
@@ -628,7 +636,7 @@ async function openShared(id, ready = false) {
   switching = true
   try {
     busy('Opening shared project')
-    const item = await sharedRead(id)
+    const item = await readFloor(id)
     if (token === loadGeneration && account) openPlan(item.plan, false, item.revision)
   } finally {
     switching = false
@@ -924,15 +932,9 @@ async function createImport(job, name, page) {
   openPlan(result, true)
   if (copy) return
   if (analysis) return analyzePlan(true)
-  if (result.references?.length)
-    notify(
-      result.ppm
-        ? 'Matched PDF dimensions. Check the proposed layout.'
-        : readyForPreview(result)
-          ? 'Scale estimate ready. Choose Auto-place APs to preview.'
-          : 'Found printed dimensions. Check a highlighted length.',
-    )
-  else if (!result.scaleHint?.ratio && !result.dimensionLabels?.length) await analyzePlan(false)
+  if (readyForPreview(result)) return autoPlan().catch(fail)
+  if (result.references?.length) notify('Found printed dimensions. Check a highlighted length.')
+  else if (!result.scaleHint?.ratio) await analyzePlan(false)
 }
 let activeScan
 function aiDialog(message = '') {
@@ -992,8 +994,28 @@ async function analyzePlan(ai) {
       ? await readAI(p, controller.signal, revision)
       : await readLocal(p, progress, controller.signal)
     if (!result || p !== start || controller.signal.aborted || !$('scanStatus') || !modal.open) return
+    if (
+      ai &&
+      !p.ppm &&
+      !result.variableScale &&
+      !p.references?.some((r) => r.origin === 'PDF' || r.origin === 'OCR') &&
+      (p.suggestions?.enclosed || !readyForPreview({ ...p, references: result.references }))
+    ) {
+      progress('Cross-checking printed lengths on this device…')
+      const scan = await readLocal(p, progress, controller.signal).catch(() => null)
+      if (p !== start || controller.signal.aborted || !$('scanStatus') || !modal.open) return
+      if (scan) {
+        result.references = uniqueReferences([...scan.references, ...result.references])
+        result.labels = [...scan.labels, ...(result.labels || [])]
+      }
+    }
     modal.close()
     const props = result.suggestions
+    if (ai && props && p.suggestions?.enclosed) {
+      const measured = omitDimensionLines(p.suggestions, result.references, p.w, p.h)
+      if (!props.walls.length) props.walls = measured.walls
+      if (!props.racks.length) props.racks = measured.racks
+    }
     const geometry = !!(
       props &&
       (props.walls.length ||
@@ -1044,10 +1066,12 @@ async function analyzePlan(ai) {
         fitPlan(true)
       }
       s.readNote = result.references.length
-        ? 'Select a dimension to inspect its endpoints. Confirm the scale before planning.'
+        ? readyForPreview(p)
+          ? 'Select a dimension to inspect its endpoints, or choose Auto-place APs to review the estimate.'
+          : 'Select a dimension to inspect its endpoints. Confirm the scale before planning.'
         : 'Choose a printed length or mark a reference on the drawing.'
     })
-    if (ai && readyForPreview(p)) {
+    if ((ai || !p.aps.length) && readyForPreview(p)) {
       await autoPlan().catch(fail)
     } else
       notify(
@@ -1075,6 +1099,7 @@ function help() {
   <li><b>Check the preview.</b> Blue circles are APs. Use Drawing to inspect walls and rack rows. Select Place MDF on map and click your equipment room. The preview recalculates locations and cable runs. Add an IDF where needed.</li>
   <li><b>Save the layout.</b> Choose Apply estimate or Apply layout. Coverage shows estimated signal. Cabling lists runs in feet. Click a run to trace tray bends and check allowances. Verify scale, mount heights, coverage and routes on site.</li>
   <li><b>Make changes.</b> Auto-place APs previews the whole floor without a new AI request. Add one AP manually waits for a map click. Manually placed or moved APs stay pinned until you unpin them.</li></ol>
+  <details><summary>Why are there no APs yet?</summary><p>Wait for the scan to finish. When enough lengths agree, check the estimated floor size and choose Auto-place APs. If the scale is uncertain, zoom to a long printed distance, click its two endpoints, enter the length in feet and choose Use distance. Adding an MDF locates the cable origin. Apply the preview to see the APs in Coverage and runs in Cabling.</p></details>
   <details><summary>What the measurements mean</summary><p>The spread compares the largest and smallest scale estimates in a matching group. It does not measure real-world accuracy. Printed dimensions can differ from a drawing marked NTS (not to scale). Verify a long reference on site. Selecting a numbered length zooms to its endpoints.</p></details>
   <details><summary>How signal estimates work</summary><p>A 5.2 GHz log-distance model uses the lower of AP transmit power and client EIRP, plus AP gain, minus reserve, 46.77 dB at 3.28 ft, distance loss and barrier losses. Distance includes the height difference. Path loss grows by 10 × n × log₁₀(distance in feet / 3.28084).</p>
   <p>AP-635 and AP-565EX use published 5 GHz peak gains. AP-634 needs an external gain after cable loss. Peak gain in every direction is optimistic. This model has no 3D antenna patterns, stock database, interference or capacity simulation.</p>
@@ -1182,7 +1207,7 @@ async function action(cmd) {
         failure = null
         return handleRemoteTrash()
       }
-      const data = await sharedRead(p.key)
+      const data = await readFloor(p.key)
       pendingWrite = null
       failure = null
       return openPlan(data.plan, false, data.revision)
@@ -1253,7 +1278,7 @@ async function action(cmd) {
         group.length +
         ' dimension' +
         (group.length > 1 ? 's' : '') +
-        (evidence.blocked ? ' · NTS estimate' : '')
+        (evidence.blocked ? ' · NTS estimate' : evidence.scanEstimate ? ' · estimate' : '')
       return setScale(one ? ref.ppm : evidence.ppm, source, one || !evidence.canPreview)
     }
     case 'help':
@@ -1799,7 +1824,7 @@ async function init(warning, user) {
             return
           }
           const key = p.key
-          sharedRead(key)
+          readFloor(key)
             .then((item) => {
               if (
                 key === p?.key &&

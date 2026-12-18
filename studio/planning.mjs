@@ -4,7 +4,7 @@ import { radio, optimize, cable, checkAll, survey } from './engine.mjs'
 export function featureSelection(p) {
   const a = p.suggestions
   return {
-    useWalls: !p.walls.length && (!!a?.ai || (a?.walls.length ?? 0) <= 32),
+    useWalls: !p.walls.length && (!!a?.ai || !!a?.enclosed || (a?.walls.length ?? 0) <= 32),
     useRacks: !p.racks.length,
     useRooms: !!a?.rooms?.length && !p.rooms.length,
     useZones: !!a?.zones?.length,

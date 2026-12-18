@@ -29,7 +29,7 @@ Distances, settings, CSV schedules and printed reports use feet. Areas use squar
 5. Choose **Apply estimate** or **Apply layout** and wait for **Shared · Saved**. **Coverage** shows predicted signal and gaps. **Cabling** lists runs in feet. Select a run to trace the actual route. Verify rise, slack and patch allowances.
 6. To replan, use **Auto-place APs**. This runs locally without a new OpenAI request. **Add one AP manually** waits for a map click. Dragging or manually adding an AP pins it. Applying a new layout replaces unpinned APs and their routes. Use Undo to reverse the change.
 
-For a standard import, choose the file directly or drop it on the workspace. After import, use **Auto-place APs** for a local preview or **Design & AI → Analyze this plan** for AI-assisted interpretation. **Quick guide** in the toolbar explains the steps at any time.
+For a standard import, choose the file directly or drop it on the workspace. SignalPlan reads horizontal and vertical labels on your device when the sheet lacks a usable printed scale. On scanned warehouse plans it looks for a building boundary and separate rack rows. If enough independent lengths agree across both directions, check the estimated floor size and review the proposed APs. On a saved unscaled project, use **Auto-place APs** once a scale estimate is ready for a local preview or **Design & AI → Analyze this plan** for AI-assisted interpretation. **Quick guide** in the toolbar explains the steps at any time.
 
 ## Design and AI
 

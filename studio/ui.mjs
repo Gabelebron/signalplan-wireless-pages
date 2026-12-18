@@ -256,7 +256,7 @@ function overview(p, s) {
       nextStep(p, s) +
         `<div class="sub">${icon('Scan', 15)}${sizeText(p)}<i></i>${p.ppm ? Math.round(squareFeet(area(p.outline) / p.ppm ** 2)).toLocaleString('en-US') + ' ft²' : readyForPreview(p) ? 'Preview APs' : 'Set scale'}</div>` +
         (p.notice ? note(esc(p.notice), 'warn') : '') +
-        (/NTS estimate/.test(p.source)
+        (/estimate/i.test(p.source)
           ? note('Estimated scale. Verify a long dimension on site before installation.', 'warn') +
             tabButton('tool:scale', 'Check scale')
           : '') +
@@ -309,7 +309,7 @@ function cabling(p, s) {
     head('Cable runs', false, tiny('wireFAQs', 'SlidersHorizontal', 'Cable assumptions')) +
     content(
       nextStep(p, s) +
-        (/NTS estimate/.test(p.source)
+        (/estimate/i.test(p.source)
           ? note('Cable lengths use an estimated scale. Check the drawing and actual pathways.', 'warn')
           : '') +
         sect(
@@ -474,15 +474,18 @@ function scaleCard(p, s) {
     ? `${group.length} matching ${group.every((r) => r.origin === 'PDF') ? 'PDF ' : ''}dimensions`
     : 'Single dimension'
   const status = conflict ? 'Conflicting scales' : match
-  const details = conflict
-    ? 'The readings disagree. Select a dimension below, check both endpoints, then use that length. You can also mark a known distance.'
-    : blocked
-      ? ev.canPreview
-        ? 'The sheet has a scale warning. Preview with this estimate, then verify a long distance on site.'
-        : 'The sheet has a scale warning. Check the endpoints of a printed length before using it.'
-      : ev.auto
-        ? 'Matched PDF labels to dimension lines. Check the boundary before planning.'
-        : 'Check both ends of the highlighted lines before using this estimate.'
+  const details =
+    ev.scanEstimate && ev.canPreview
+      ? 'Local scan matched horizontal and vertical lengths inside the floor. Preview APs now, then verify a long distance on site.'
+      : conflict
+        ? 'The readings disagree. Select a dimension below, check both endpoints, then use that length. You can also mark a known distance.'
+        : blocked
+          ? ev.canPreview
+            ? 'The sheet has a scale warning. Preview with this estimate, then verify a long distance on site.'
+            : 'The sheet has a scale warning. Check the endpoints of a printed length before using it.'
+          : ev.auto
+            ? 'Matched PDF labels to dimension lines. Check the boundary before planning.'
+            : 'Check both ends of the highlighted lines before using this estimate.'
   const controls = refs
     .map((r, i) =>
       btn(
@@ -497,14 +500,14 @@ function scaleCard(p, s) {
   <h3>${status}</h3>${conflict && !multiple ? '' : `<strong>${size}</strong><small>Estimated boundary</small>`}
   ${multiple ? `<p>${(ev.spread * 100).toFixed(1)}% spread across ${group.length} readings</p>` : ''}
   <p>${details}</p>
-  ${ev.supplemental ? '<p>Used the printed PDF spans. ' + ev.supplemental + ' supplemental readings are listed separately.</p>' : ''}
+  ${ev.supplemental ? '<p>Excluded ' + ev.supplemental + ' other reading' + (ev.supplemental === 1 ? '' : 's') + ' from this estimate. Check them below.</p>' : ''}
   <details class="measurementList" ${!ev.canPreview || s.refIndex != null ? 'open' : ''}><summary>Check dimensions · D1–D${refs.length}</summary>
   <p>D labels mark lengths. Click one to see its endpoints. Circular blue markers show APs after placement.</p>
   <div class="refs">${controls}</div>
   ${s.refIndex != null && refs[s.refIndex] ? btn('allRefs', 'Maximize', 'Show all dimensions', 'link') : ''}
   </details>
   ${!conflict ? (ev.canPreview ? btn('adoptScale', 'Ruler', p.ppm ? 'Use detected scale' : 'Apply scale only', 'link') : primary('adoptScale', p.ppm ? 'Use detected scale' : 'Use estimated scale', 'Check')) : ''}
-  ${conflict && s.refIndex != null && refs[s.refIndex] ? primary('singleScale', 'Use only ' + esc(refs[s.refIndex].label), 'Ruler') : ''}</div>`
+  ${(conflict || ev.scanEstimate) && s.refIndex != null && refs[s.refIndex] ? primary('singleScale', 'Use only ' + esc(refs[s.refIndex].label), 'Ruler') : ''}</div>`
 }
 function scalePanel(p, s) {
   const hint = p.scaleHint,
@@ -524,7 +527,7 @@ function scalePanel(p, s) {
         scaleCard(p, s) +
         reviewNotes(p) +
         (p.ppm && p.suggestions?.ai ? primary('keepScale', 'Keep scale & review features', 'Check') : '') +
-        (p.image && !p.suggestions?.ai
+        (p.image && (!p.suggestions?.ai || (!p.ppm && !scaleEvidence(p)?.canPreview))
           ? `<div class="readPlan">${btn('ai', 'Sparkles', 'Analyze with OpenAI', 'wide ai')}
       ${btn('ocr', 'ScanSearch', 'Read labels on this device', 'wide')}
       <p class="muted">${s.readNote ? esc(s.readNote) : 'Use local scanning for images. AI can also suggest walls, racks and labeled closets.'}</p></div>`
