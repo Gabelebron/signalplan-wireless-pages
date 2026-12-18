@@ -1,3 +1,4 @@
+import { mapName } from './maps.mjs'
 import { icons } from './icons.mjs'
 import { teamMode } from './team.mjs'
 import { rackStyle } from './preferences.mjs'
@@ -95,12 +96,13 @@ export const toolDefs = [
 export function top(p, state) {
   return `<button class="brand" data-act="projects" title="Open plans">${avantorLogo}<span>SignalPlan</span></button>
   <div class="crumb">${btn('projects', 'Folder', `<span><small>Projects</small>${esc(p.name)}</span>${icon('ChevronDown', 14)}`, 'ghost name', 'aria-label="Projects" aria-haspopup="dialog"')}
+  <button data-act="maps" class="ghost name mapName" aria-label="Maps in this project" title="Switch floors or buildings"><span><small>Maps · ${state.mapCount || 1}</small>${esc(mapName(p))}</span>${icon('ChevronDown', 14)}</button>
   ${p.demo ? '<span class="badge">Sample</span>' : ''}</div>
   <div class="actions"><button data-act="saveStatus" id="saved" class="link ${/Offline|failed|New team/.test(state.saved) ? 'error' : state.saved?.startsWith('Saving') ? 'saving' : ''}">${icon(/Offline|failed|New team/.test(state.saved) ? 'TriangleAlert' : 'CheckCheck', 16)}${esc(state.saved)}</button>
   ${btn('help', 'CircleHelp', '<span>Quick guide</span>', 'guideBtn', 'aria-label="Quick guide" title="How to plan a floor"')}
   ${teamMode ? btn('team', 'Network', '<span>Team</span>', 'outline', 'aria-label="Team"') : ''}
   ${btn('design', 'Sparkles', '<span>Design &amp; AI</span>', 'designLink', 'aria-label="Design &amp; AI" title="Design preferences and OpenAI"')}
-  ${btn('import', 'Upload', '<span>Import plan</span>', 'outline', 'aria-label="Import plan"')}
+  ${btn('import', 'Upload', '<span>Import plan</span>', 'outline', 'aria-label="Import plan" title="Choose files for a new or existing project"')}
   ${btn('export', 'Download', '<span>Export</span>' + icon('ChevronDown', 14), 'dark', 'aria-label="Export"')}</div>`
 }
 export function bars(p, state) {
@@ -175,11 +177,89 @@ function gain(c) {
     : ''
 }
 function auto(p, s) {
-  if (!readyForPreview(p)) return primary('tool:scale', 'Confirm a distance', 'Ruler')
+  if (!readyForPreview(p))
+    return primary('tool:scale', p.scaleHint?.ratio ? 'Review scale' : 'Confirm a distance', 'Ruler')
   if (p.cfg.model === 'AP-634' && p.cfg.gain == null)
     return primary('settings', 'Set antenna gain', 'SlidersHorizontal')
-  return primary('auto', 'Auto-place APs', 'Sparkles')
+  return primary('auto', 'Auto-place APs', 'Radio')
 }
+function aiStatus(p) {
+  if (p.analyzedAt)
+    return (
+      'Last AI analysis · ' +
+      new Date(p.analyzedAt).toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    )
+  return p.suggestions?.ai || Array.isArray(p.review) ? 'Previous AI analysis' : 'No AI analysis recorded'
+}
+
+function planActions(p, s) {
+  if (!p.image) return foot(auto(p, s))
+  const ready = readyForPreview(p) && !(p.cfg.model === 'AP-634' && p.cfg.gain == null)
+  const local = ready
+    ? btn('auto', 'Radio', 'Auto-place APs <small>No AI</small>', 'wide localAP')
+    : auto(p, s)
+  const ai = btn('analyzeMap', 'Sparkles', 'Analyze with AI', 'wide ai')
+  const disclosure = s.aiConnected
+    ? 'OpenAI receives this map, settings and notes. API charges apply.'
+    : 'Team AI is offline. Select Analyze with AI to check the connection.'
+  return foot(`<div class="planActions">${ai}<small>${disclosure}</small>${local}</div>`)
+}
+
+function setupPanel(p, s) {
+  const evidence = !p.ppm && scaleEvidence(p)
+  const ready = readyForPreview(p)
+  const references = p.references?.length || 0
+  const printed = !ready && p.scaleHint?.ratio && !evidence?.conflict
+  const suggested = printed ? (p.scaleHint.pxPerPoint * 72) / (0.0254 * p.scaleHint.ratio) : evidence?.ppm
+  const size = p.ppm ? sizeText(p) : ready || printed ? sizeText({ ...p, ppm: suggested }) : ''
+  const hint = printed
+    ? 'Printed scale 1:' + p.scaleHint.ratio + ' · Verify the sheet size before using this estimate.'
+    : size
+      ? p.ppm && !/estimate/i.test(p.source)
+        ? esc(p.source)
+        : 'Estimated size · verify a known length'
+      : 'You can mark rooms now. Use AI to look for dimensions or enter one known length.'
+  const rooms = p.rooms
+    .map((r, i) =>
+      btn('pick:rooms:' + i, r.id.startsWith('MDF') ? 'Server' : 'Network', roomLabel(r), 'roomTag'),
+    )
+    .join('')
+  const measured = size ? `<strong>${size}</strong>` : '<strong>Scale needs a check</strong>'
+  return (
+    head('Map setup', false, btn('maps', 'Layers', 'Maps · ' + (s.mapCount || 1), 'link')) +
+    content(
+      `
+    <div class="mapSetup">
+      <div class="setupMeasure ${ready ? '' : 'pending'}">
+        <div>${icon(ready ? 'CircleCheck' : 'Ruler', 16)}<b>${references ? references + (references === 1 ? ' dimension' : ' dimensions') + ' found' : ready ? 'Scale available' : 'Measurement check'}</b>
+        ${btn('tool:scale', '', ready ? 'Review' : 'Set scale', 'link')}</div>
+        ${measured}<p>${hint}</p>
+        ${printed ? btn('useHint', 'Ruler', 'Use printed scale', 'link') : ''}
+      </div>
+      <div class="setupRooms">
+        <h3>Equipment rooms <span>${p.rooms.length}</span></h3>
+        <p>${p.rooms.length ? 'Add another room or drag a marker to move it.' : 'Choose a room type, then click the map. Repeat for each room.'}</p>
+        ${roomControls()}
+        ${rooms ? `<div class="roomTags">${rooms}</div>` : ''}
+      </div>
+      <div class="setupDesign">
+        <div><h3>Design</h3>${tabButton('design', 'Edit settings')}</div>
+        <p>Aruba ${esc(p.cfg.model)} · ${ft(p.cfg.height)} high · ${p.cfg.target} dBm</p>
+        <p class="aiRecord">${icon('Sparkles', 14)}${esc(aiStatus(p))}</p>
+      </div>
+      ${p.suggestions ? tabButton('detect', 'Review detected features') : ''}
+      ${btn('addMap', 'Plus', 'Add map', 'link moreMap')}
+    </div>` + reviewNotes(p),
+    ) +
+    planActions(p, s)
+  )
+}
+
 function nextStep(p, s) {
   const wired = s.view === 'cabling'
   const ready = readyForPreview(p)
@@ -195,15 +275,10 @@ function nextStep(p, s) {
     title = 'Enter antenna gain'
     text = 'The AP-634 uses an external antenna. Enter its gain after cable loss in Planning settings.'
   } else if (!p.aps.length) {
-    title = p.rooms.length ? 'Room marked. Preview your APs.' : 'Ready for AP placement'
+    title = p.rooms.length ? 'Equipment rooms marked' : 'Set up this floor'
     text =
-      (p.ppm ? '' : 'An estimated scale is available. ') +
-      (wired
-        ? 'Choose Auto-place APs. ' +
-          (p.rooms.length
-            ? 'The preview checks runs from your marked room.'
-            : 'Place your MDF in the preview to see cable paths.')
-        : 'Choose Auto-place APs to preview coverage. Apply the layout to save it.')
+      'Mark all your rooms first. Choose Analyze with AI to read the drawing or Auto-place APs to use existing measurements.'
+    if (p.image) action = btn('setup', 'Layers', 'Map setup', 'wide')
   } else if (!p.rooms.length && wired) {
     title = 'Where is your MDF?'
     text = 'Select Add MDF and click its location on the floor. The cable schedule will update for every AP.'
@@ -287,6 +362,7 @@ function overview(p, s) {
           cableSummary(p, s),
           tabButton('view:cabling', 'Details ' + icon('ChevronRight', 13)),
         ) +
+        (p.image ? row('OpenAI', esc(aiStatus(p))) : '') +
         reviewNotes(p) +
         sect(
           'Floor plan',
@@ -297,10 +373,7 @@ function overview(p, s) {
           tabButton('tool:scale', 'Calibrate'),
         ),
     ) +
-    foot(
-      auto(p, s) +
-        `<button class="caption" data-act="help">${icon('CircleHelp', 13)}Quick guide · How to plan a floor</button>`,
-    )
+    planActions(p, s)
   )
 }
 function cabling(p, s) {
@@ -353,7 +426,7 @@ function cabling(p, s) {
           s.wires.some(Boolean) ? tabButton('csv', 'CSV ' + icon('Download', 13)) : '',
         ),
     ) +
-    foot(auto(p, s))
+    planActions(p, s)
   )
 }
 function assumptions(p, s, cableOnly = false) {
@@ -419,7 +492,7 @@ function drawingPanel(p, s) {
           row('Drawing', sizeText(p)) +
           row('Source', esc(p.source)) +
           btn('tool:scale', 'Ruler', 'Set scale', 'wide') +
-          (p.image ? btn('ai', 'Sparkles', 'Analyze with OpenAI', 'wide ai') : ''),
+          (p.image ? row('AI', esc(aiStatus(p))) : ''),
       ) +
         reviewNotes(p) +
         sect(
@@ -461,7 +534,7 @@ function drawingPanel(p, s) {
         sect('Place equipment', roomControls() + btn('tool:aps', 'Wifi', 'Add one AP manually', 'wide')) +
         note('Click any wall, rack or marker to inspect it. Drag APs and rooms to move them.'),
     ) +
-    foot(auto(p, s))
+    planActions(p, s)
   )
 }
 function scaleCard(p, s) {
@@ -528,7 +601,7 @@ function scalePanel(p, s) {
         reviewNotes(p) +
         (p.ppm && p.suggestions?.ai ? primary('keepScale', 'Keep scale & review features', 'Check') : '') +
         (p.image && (!p.suggestions?.ai || (!p.ppm && !scaleEvidence(p)?.canPreview))
-          ? `<div class="readPlan">${btn('ai', 'Sparkles', 'Analyze with OpenAI', 'wide ai')}
+          ? `<div class="readPlan">
       ${btn('ocr', 'ScanSearch', 'Read labels on this device', 'wide')}
       <p class="muted">${s.readNote ? esc(s.readNote) : 'Use local scanning for images. AI can also suggest walls, racks and labeled closets.'}</p></div>`
           : '') +
@@ -569,7 +642,11 @@ function scalePanel(p, s) {
         ),
     ) +
     foot(
-      readyForPreview(p) && !s.pending.length ? auto(p, s) : btn('home', 'ArrowLeft', 'Back to plan', 'wide'),
+      !s.pending.length && p.image && !p.aps.length
+        ? primary('setup', 'Back to map setup', 'ArrowLeft')
+        : readyForPreview(p) && !s.pending.length
+          ? auto(p, s)
+          : btn('home', 'ArrowLeft', 'Back to plan', 'wide'),
     )
   )
 }
@@ -587,7 +664,7 @@ function detections(p, s) {
           ? `<div class="evidence"><div class="captionRow">${icon('Ruler', 15)}${esc(p.source)}</div><strong>${sizeText(p)}</strong>${btn('tool:scale', '', 'Review measurements', 'link')}</div>`
           : '') +
         reviewNotes(p) +
-        (!a.ai && p.image ? btn('ai', 'Sparkles', 'Analyze with OpenAI', 'wide ai') : '') +
+        (p.image ? btn('design', 'Sparkles', 'Design &amp; AI', 'wide') : '') +
         sect(
           a.ai ? 'OpenAI suggestions' : 'Suggested features',
           note(
@@ -689,9 +766,9 @@ function toolPanel(p, s) {
             ? row('Rooms already marked', p.rooms.length) +
               note(
                 !readyForPreview(p)
-                  ? 'After marking the room, confirm a distance to calculate cable runs.'
+                  ? 'You can mark rooms before setting the scale. Cable lengths need a confirmed distance.'
                   : !p.aps.length
-                    ? 'An AP preview opens after you place the room. Review and apply it to see cable runs.'
+                    ? 'Mark all of your rooms first. You control when analysis starts.'
                     : 'Cable runs update as soon as you place the room.',
               )
             : '') +
@@ -864,6 +941,7 @@ export function panel(p, s) {
         ),
       )
     )
+  if (s.panel === 'setup' && p.image && !p.aps.length) return setupPanel(p, s)
   if (s.view === 'cabling') return cabling(p, s)
   if (s.view === 'drawing') return drawingPanel(p, s)
   return overview(p, s)

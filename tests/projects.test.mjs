@@ -22,15 +22,17 @@ test('import and rename prompt for a project name and escape filenames and proje
   const untrusted = '"><img src=x onerror=bad()>'
   const unsafe = { ...item, name: untrusted }
   for (const html of [
-    nameForm(untrusted, { file: untrusted }),
+    nameForm(untrusted, { files: [{ file: { name: untrusted }, label: untrusted, count: 1 }] }),
     confirmTrash(unsafe),
     projectList([unsafe], item.id, false),
   ]) {
     assert.doesNotMatch(html, /<img/)
     assert.match(html, /&lt;img/)
   }
-  assert.match(nameForm('Floor', { pages: 2 }), /PDF page/)
-  assert.match(nameForm('Floor', { ai: true }), /Create &amp; analyze/)
+  const html = nameForm('Floor', { files: [{ file: { name: 'plan.pdf' }, label: 'Floor 1', count: 2 }] })
+  assert.match(html, /PDF pages/)
+  assert.match(html, /Save &amp; measure/)
+  assert.doesNotMatch(html, /Create project|Create &amp; analyze|analyzeDesign|readAI/)
   assert.match(nameForm('Floor', { rename: true }), /Save name/)
 })
 test('dragging a selection past the dialog edge and clicking outside a naming form keep it open', () => {

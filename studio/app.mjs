@@ -67,7 +67,8 @@ import {
   withFeatures,
 } from './planning.mjs'
 import { layoutReview } from './preview.mjs'
-import { nameForm, projectList, suggestedName, nameInUse, confirmTrash } from './catalog.mjs'
+import { mapName, mapTitle, projectId, projectGroups, mapsFor, assignMap, importEntries } from './maps.mjs'
+import { nameForm, mapList, projectList, suggestedName, nameInUse, confirmTrash } from './catalog.mjs'
 import {
   sharedList,
   sharedRead,
@@ -83,8 +84,7 @@ const map = $('map'),
   stage = $('stage'),
   modal = $('modal'),
   side = $('panel')
-let importingDesign,
-  incoming,
+let incoming,
   previous = []
 let p,
   frame,
@@ -157,7 +157,12 @@ function rememberPlan() {
   else url.searchParams.delete('project')
   window.history.replaceState(null, '', url)
 }
+function mapInfo() {
+  s.mapCount = p ? mapsFor(plans, projectId(p)).length || 1 : 0
+  s.aiConnected = paired()
+}
 function updateStatus(status) {
+  mapInfo()
   s.saved = status
   if (p && account) $('top').innerHTML = top(p, s)
 }
@@ -238,6 +243,12 @@ function reset() {
 }
 function home() {
   reset()
+  if (p.image && !p.aps.length) {
+    s.panel = 'setup'
+    s.view = 'drawing'
+    s.showPins = true
+    return
+  }
   if (!p.ppm && s.view === 'coverage') s.view = 'drawing'
 }
 function fit() {
@@ -282,10 +293,11 @@ function openPlan(plan, fresh = false, version = 0) {
   s.layer = 'all'
   s.view = 'coverage'
   s.showPins = true
-  if (!p.ppm) {
+  if (p.image && !p.aps.length) home()
+  else if (!p.ppm) {
     s.view = 'drawing'
     s.tool = 'scale'
-  } else if (fresh && p.source?.startsWith('PDF dimensions') && p.suggestions) afterScale()
+  }
   s.saved = fresh ? 'Saving to team…' : version ? 'Shared · Saved' : 'New shared project'
   if (fresh) persist()
   else rememberPlan()
@@ -357,6 +369,7 @@ function recalculate() {
   s.heat = s.stats ? heatImage(s.stats, p.cfg.target) : ''
 }
 function render(changed = false, keep = false) {
+  mapInfo()
   const scroll = keep ? side.querySelector('.body')?.scrollTop : 0
   if (changed) recalculate()
   s.canUndo = history.length || s.pending.length > (s.tool === 'route' ? 1 : 0)
@@ -411,16 +424,16 @@ function afterScale() {
     s.tool = 'MDF'
   } else s.view = 'coverage'
 }
-function setScale(ppm, source, startPreview = true) {
+function setScale(ppm, source) {
   if (!Number.isFinite(ppm) || ppm <= 0 || ppm > 1e6 || Math.max(p.w, p.h) / ppm > 100000)
     return notify('Check the unit and distance.')
   change(() => {
     p.ppm = ppm
     p.source = source
     fitPlan()
-    afterScale()
+    if (p.image && !p.aps.length) home()
+    else afterScale()
   })
-  if (startPreview && !p.aps.length && radio(p)) return autoPlan()
   notify('Scale applied. Distances updated.')
 }
 function checkInput(id) {
@@ -435,7 +448,8 @@ function addPoint(q) {
     a = arr[0]
   if (t === 'select') {
     const inspect = !s.selection && !s.proposals && s.panel === 'main'
-    reset()
+    if (s.panel === 'setup' || (s.selection && !p.aps.length && p.image)) home()
+    else reset()
     if (inspect && s.view === 'coverage' && s.stats && allowed(p, q)) {
       const rf = radio(p)
       const ranked = p.aps
@@ -451,14 +465,22 @@ function addPoint(q) {
     change(() => {
       p.rooms.push(nextRoom(p.rooms, t, q))
       if (p.suggestions && s.reviewFor === p.suggestions) s.useRooms = false
-      reset()
-      s.view = 'cabling'
+      if (!p.aps.length && p.image) home()
+      else {
+        reset()
+        s.view = 'cabling'
+      }
     })
     s.previewFor = null
-    if (!p.aps.length && readyForPreview(p)) {
-      autoPlan([], 'cabling').catch(fail)
-    } else
-      notify(t + ' added. ' + (!p.ppm ? 'Set the floor scale to check runs.' : 'Cable runs recalculated.'))
+    notify(
+      t +
+        ' added. ' +
+        (!p.aps.length
+          ? 'Add more rooms or choose an analysis.'
+          : !p.ppm
+            ? 'Set the scale to check runs.'
+            : 'Cable runs recalculated.'),
+    )
     return
   }
   if (t === 'aps') {
@@ -655,15 +677,17 @@ const activePlans = () => plans.filter((r) => !r.trashed)
 let showTrash = false,
   managing = false
 function projectRows() {
+  const maps = $('mapRows')
+  if (maps && modal.open) maps.innerHTML = mapList(mapsFor(plans, maps.dataset.group), p?.key)
   const target = $('projectRows')
   if (!target || !modal.open) return
   // Retire confirmations (including Undo) when the team changes that record.
   const banner = modal.querySelector('.projectNotice')
   if (banner?.dataset.record && !projectForAction(banner.dataset.record, banner.dataset.revision))
     banner.remove()
-  const count = activePlans().length
+  const count = projectGroups(plans).length
   $('activeCount').textContent = count
-  $('trashCount').textContent = plans.length - count
+  $('trashCount').textContent = plans.length - activePlans().length
   const sampleButton = modal.querySelector('[data-act="sample"]')
   if (sampleButton) sampleButton.hidden = count > 0
   target.innerHTML = projectList(plans, p?.key, showTrash)
@@ -734,50 +758,87 @@ function emptyWorkspace() {
 function projectForAction(id, version) {
   return plans.find((r) => r.id === id && r.revision === Number(version))
 }
+function showMaps(group = projectId(p)) {
+  const items = mapsFor(plans, group)
+  if (!items.length) return projects(true, 'This project is no longer available.')
+  dialog(
+    'Project maps',
+    `<div class="library mapLibrary">
+    <div class="mapProject"><div><small>Shared project</small><strong>${esc(items[0].name)}</strong></div>
+      ${btn('addMap:' + group, 'Plus', 'Add map', 'primary')}</div>
+    <p class="muted">Open a floor or building to mark rooms and analyze that map. Changes save separately for each map.</p>
+    <div id="mapRows" data-group="${group}">${mapList(items, p?.key)}</div>
+    ${btn('projects', 'ArrowLeft', 'All projects', 'link')}
+    </div>`,
+  )
+}
 function promptProject(action, id, version) {
   const record = projectForAction(id, version)
-  if (!record || record.trashed) return projects(true, 'The project changed. Choose it again.')
-  if (action === 'trash') {
-    dialog('Delete project?', confirmTrash(record))
+  if (!record || record.trashed) return projects(true, 'The map changed. Choose it again.')
+  const group = projectId(record)
+  const map = action === 'trashMap' || action === 'renameMap'
+  if (action === 'trash' || action === 'trashMap') {
+    if (!map && mapsFor(plans, group).length > 1) return showMaps(group)
+    dialog(map ? 'Delete map?' : 'Delete project?', confirmTrash(record, map))
     modal.querySelector('[data-act="projects"]').focus()
   } else {
-    dialog('Rename project', nameForm(record.name, { rename: true }))
-    prepareName(id, (name) => manageProject('rename', id, version, name))
+    dialog(
+      map ? 'Rename map' : 'Rename project',
+      nameForm(map ? mapName(record) : record.name, { rename: true, map }),
+    )
+    prepareName(id, (name) => manageProject(action, id, version, name), map ? group : null)
   }
 }
 async function manageProject(kind, id, version, name) {
   if (managing || switching || !(await flushed())) return
   if (!navigator.onLine) return projects(false, 'Reconnect to make changes to the shared list.', showTrash)
   const record = projectForAction(id, version)
-  if (!record) return projects(true, 'The project changed. Choose it again.', showTrash)
+  if (!record) return projects(true, 'The map changed. Choose it again.', showTrash)
+  const group = projectId(record)
+  const members = mapsFor(plans, group)
   if (kind === 'rename' && record.name === name) return projects()
+  if (kind === 'renameMap' && mapName(record) === name) return showMaps(group)
+  const records = kind === 'rename' ? members : [record]
   managing = true
-  busy(
-    kind === 'restore' ? 'Restoring project' : kind === 'trash' ? 'Moving to Trash' : 'Saving project name',
-  )
+  busy(kind === 'restore' ? 'Restoring from Trash' : kind === 'trash' ? 'Moving to Trash' : 'Saving name')
   try {
-    const nextRevision = await updateListing(record, kind, name)
+    if (kind === 'restore' && members.length) {
+      // A project may have been renamed or gained a map while this one was in Trash.
+      const titles = members.map((r) => ({ name: mapName(r) }))
+      const restoredName = suggestedName(titles, '', mapName(record).slice(0, 110))
+      if (members[0].name !== record.name || nameInUse(titles, mapName(record))) {
+        name = {
+          name: members[0].name,
+          mapName: nameInUse(titles, mapName(record)) ? restoredName : mapName(record),
+        }
+      }
+    }
+    const nextRevision = await updateListing(record, kind, name, records)
     if (!account) return
     plans = await sharedList()
+    const active = records.find((r) => r.id === p?.key)
     let feedback
+    const label = esc(record.mapName ? mapTitle(record) : record.name)
     if (kind === 'trash') {
-      if (id === p?.key) {
+      if (active) {
         emptyWorkspace()
-        const next = activePlans()[0]
+        const next = mapsFor(plans, group)[0] || activePlans()[0]
         if (next) await openShared(next.id, true)
       }
-      feedback = `<span>Moved <b>${esc(record.name)}</b> to Trash.</span>${btn('restore:' + id + ':' + nextRevision, 'Undo2', 'Undo', 'link')}`
+      feedback = `<span>Moved <b>${label}</b> to Trash.</span>${btn('restore:' + id + ':' + nextRevision, 'Undo2', 'Undo', 'link')}`
     } else if (kind === 'restore') {
       if (!p) await openShared(id, true)
-      feedback = `<span>Restored <b>${esc(record.name)}</b> to Projects.</span>`
+      feedback = `<span>Restored <b>${label}</b> to Projects.</span>`
     } else {
-      if (p?.key === id) {
-        if (revision === record.revision) {
-          for (const snapshot of [p, ...history, ...future]) snapshot.name = name
-          revision = nextRevision
+      if (active) {
+        if (revision === active.revision) {
+          for (const snapshot of [p, ...history, ...future])
+            snapshot[kind === 'rename' ? 'name' : 'mapName'] = name
+          revision = active.revision + 1
           updateStatus('Shared · Saved')
-        } else await openShared(id, true)
+        } else await openShared(active.id, true)
       }
+      if (kind === 'renameMap') return showMaps(group)
       feedback = `<span>Renamed the project to <b>${esc(name)}</b>.</span>`
     }
     await projects(false, feedback, false, { id, revision: nextRevision })
@@ -792,10 +853,8 @@ function handleRemoteTrash() {
   if (!p || managing || switching || writing || pendingWrite) return
   const deleted = plans.find((r) => r.id === p.key)
   if (!deleted?.trashed) return
-  const name = deleted.name
-  const keepDialog =
-    editingProject() ||
-    (modal.open && ($('design')?.dataset.importing === 'true' || modal.querySelector('.dropzone')))
+  const name = mapTitle(deleted)
+  const keepDialog = editingProject()
   emptyWorkspace()
   if (keepDialog) notify('A teammate moved the previous project to Trash.')
   else projects(false, `<span>A teammate moved <b>${esc(name)}</b> to Trash.</span>`, true, deleted)
@@ -813,56 +872,60 @@ async function migrate(id) {
   if (first) await openShared(first)
   else await projects()
 }
-function importing() {
-  dialog(
-    'Import floor plan',
-    '<button class="dropzone" data-act="choose">' +
-      icon('ImagePlus', 32) +
-      '<strong>Choose a file or drop it here</strong><span>PDF, PNG, JPG, WebP or SignalPlan JSON</span></button>' +
-      note(
-        paired()
-          ? 'Choose a file for a local measurement check, or use Import with AI below to scan walls and racks and preview APs.'
-          : 'Choose a file to check measurements on this device. Connect the team service for AI analysis.',
-      ) +
-      (paired()
-        ? menu(
-            'importAI',
-            'Sparkles',
-            'Import with AI',
-            'Choose your AP model, add the file and name it. Review placement, then apply.',
-          )
-        : menu('ai', 'Sparkles', 'Team AI connection', 'Check availability and use GPT-6.3 Astra')) +
-      btn('projects', 'Folder', 'Back to projects', 'wide'),
-  )
+let destination = ''
+function chooseMaps(group = '') {
+  if (activeScan || managing || switching || incoming || placement) return
+  destination = group
+  $('file').click()
 }
 
-function prepareName(exclude, submit) {
+function prepareName(exclude, submit, mapGroup) {
   const input = $('projectName'),
     hint = $('nameHint'),
-    original = hint.textContent
+    original = hint.textContent,
+    dest = $('destination')
   function validateName() {
     const name = input.value.trim()
-    const exists = !!name && nameInUse(plans, name, exclude)
-    input.setCustomValidity(name ? '' : 'Enter a project name.')
-    hint.textContent = exists
-      ? 'A shared project already has this name. The two projects will stay separate.'
-      : original
-    hint.classList.toggle('duplicate', exists)
+    const existing = !!dest?.value
+    $('nameField').hidden = existing
+    input.disabled = existing
+    const duplicate =
+      mapGroup &&
+      mapsFor(plans, mapGroup).some(
+        (r) => r.id !== exclude && mapName(r).toLowerCase() === name.toLowerCase(),
+      )
+    const exists = !mapGroup && !existing && name && nameInUse(plans, name, exclude)
+    input.setCustomValidity(
+      existing ? '' : duplicate ? 'Choose a different map name.' : name ? '' : 'Enter a name.',
+    )
+    hint.textContent = duplicate
+      ? 'This map name is already in this project.'
+      : exists
+        ? dest
+          ? 'A shared project already has this name. Choose it under Save to if you want to add a map.'
+          : 'Another project already uses this name. They will stay separate.'
+        : original
+    hint.classList.toggle('duplicate', !!duplicate || !!exists)
   }
   input.addEventListener('input', validateName)
+  dest?.addEventListener('change', validateName)
   $('projectForm').addEventListener('submit', (e) => {
     e.preventDefault()
+    if (incoming?.scanning) return
     validateName()
-    if (input.reportValidity()) submit(input.value.trim()).catch(fail)
+    if (e.currentTarget.reportValidity()) submit(input.value.trim()).catch(fail)
   })
   validateName()
-  input.focus()
-  input.select()
+  const active = input.disabled ? $('mapName0') : input
+  active.focus()
+  active.select()
 }
 function importStatus(text, scanning) {
   const form = $('projectForm')
+  if (!form) return
   form.setAttribute('aria-busy', String(scanning))
-  for (const field of form.querySelectorAll('input, button[type="submit"]')) field.disabled = scanning
+  for (const field of form.querySelectorAll('input,select,button')) field.disabled = scanning
+  if (!scanning) $('projectName').disabled = !!$('destination')?.value
   const hint = $('nameHint')
   hint.textContent = text
   hint.classList.toggle('duplicate', !scanning)
@@ -870,86 +933,153 @@ function importStatus(text, scanning) {
 function releaseImport() {
   const job = incoming
   incoming = null
-  if (!job?.scanning) job?.doc?.loadingTask.destroy().catch(() => {})
+  job?.ocr?.abort()
+  for (const f of job?.files || []) f.doc?.loadingTask.destroy().catch(() => {})
 }
-async function intake(f) {
-  if (!f || !account || switching || managing || activeScan || !(await flushed())) return
-  releaseImport()
-  const job = { file: f, analysis: importingDesign }
-  importingDesign = null
+async function intake(files, group = '') {
+  if (!files.length || !account || switching || managing || activeScan || incoming || !(await flushed()))
+    return
+  if (group && !mapsFor(plans, group).length) return projects(true, 'Choose an active project to add maps.')
+  const job = { files: [], user: account }
   incoming = job
+  busy('Reading floor plans')
   try {
-    if (f.size > 90 * 1024 * 1024) throw Error('Choose a file under 90 MB.')
-    busy('Reading floor plan')
-    if (/\.json$/i.test(f.name)) {
-      if (job.analysis)
-        throw Error('Choose a PDF or image for analysis. Open editable projects with Import plan.')
-      job.copy = validate(JSON.parse(await f.text()))
-      job.copy.key = crypto.randomUUID()
-    } else if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
-      job.doc = await openPdf(f)
-    } else if (!/\.(png|jpe?g|webp)$/i.test(f.name))
-      throw Error('Choose a PDF, JPG, PNG, WebP or SignalPlan project file.')
-    if (incoming !== job || !modal.open || !account) {
-      await job.doc?.loadingTask.destroy()
-      return
+    const used = mapsFor(plans, group).map((r) => ({ name: mapName(r) }))
+    for (const f of files) {
+      if (f.size > 90 * 1024 * 1024) throw Error('Choose files under 90 MB each.')
+      const source = { file: f, count: 1 }
+      job.files.push(source)
+      if (/\.json$/i.test(f.name)) {
+        source.copy = validate(JSON.parse(await f.text()))
+        source.copy.key = crypto.randomUUID()
+      } else if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+        source.doc = await openPdf(f)
+        source.count = source.doc.numPages
+      } else if (!/\.(png|jpe?g|webp)$/i.test(f.name))
+        throw Error('Choose a PDF, JPG, PNG, WebP or SignalPlan project file.')
+      if (job !== incoming || !modal.open || job.user !== account) {
+        await source.doc?.loadingTask.destroy()
+        return
+      }
+      const fromFile = suggestedName([], f.name, source.copy?.mapName).slice(0, 105)
+      source.label = suggestedName(used, f.name, fromFile)
+      used.push({ name: source.label })
     }
-    const pages = job.doc?.numPages || 1
-    const suggest = (page) => suggestedName(plans, f.name, job.copy?.name, page, pages)
-    let suggestion = suggest(1)
-    dialog('Name your project', nameForm(suggestion, { file: f.name, pages, ai: !!job.analysis }))
-    const input = $('projectName')
-    $('page')?.addEventListener('input', (e) => {
-      const page = e.target.valueAsNumber
-      if (input.value !== suggestion || !Number.isInteger(page) || page < 1 || page > pages) return
-      input.value = suggestion = suggest(page)
-      input.dispatchEvent(new Event('input'))
-    })
-    prepareName(null, (name) => createImport(job, name, pages > 1 ? checkInput('page') : 1))
+    const first = job.files[0]
+    const title = suggestedName(plans, first.file.name, first.copy?.name)
+    dialog(
+      group ? 'Add maps' : 'Import floor plans',
+      nameForm(title, { files: job.files, groups: projectGroups(plans), destination: group }),
+    )
+    prepareName(null, (name) => createImport(job, name))
   } catch (e) {
     if (incoming !== job) return
     releaseImport()
     throw e
   }
 }
-async function createImport(job, name, page) {
-  if (!page || !account || incoming !== job || job.scanning) return
-  job.scanning = true
-  const { file, doc, copy, analysis } = job
-  importStatus(copy ? 'Opening shared project…' : 'Scanning the drawing…', true)
-  let result
+
+async function createImport(job, name) {
+  if (!account || job !== incoming || job.scanning) return
+  let group = $('destination').value
+  const existing = mapsFor(plans, group)
+  if (group && !existing.length)
+    return importStatus('That project is no longer available. Choose another project.', false)
+  if (group) name = existing[0].name
+  let entries
   try {
-    result = copy || (await mapFile(file, doc, page))
-    if (!account || incoming !== job || !modal.open) return
-    if (!copy) {
-      const pref = savedPreferences(limits)
-      if (analysis) analysis.apply(result)
-      else if (pref) applyDesign(result, pref, '')
-    }
-    result.name = name
+    entries = importEntries(
+      job.files.map((f, i) => ({ ...f, label: $('mapName' + i).value, pages: $('pages' + i)?.value })),
+      existing,
+    )
   } catch (e) {
-    if (account && incoming === job && modal.open) {
-      importStatus(e.message || 'Could not read this drawing. Try again or choose a different file.', false)
+    return importStatus(e.message, false)
+  }
+  job.scanning = true
+  const current = () => job === incoming && job.user === account && modal.open
+  const progress = document.createElement('div')
+  progress.className = 'importProgress'
+  $('projectForm').after(progress)
+  const saved = []
+  let first,
+    problem = ''
+  const pref = savedPreferences(limits)
+  try {
+    for (const { file, page, label } of entries) {
+      if (!current()) return
+      const status = (text) => {
+        if (current())
+          importStatus(saved.length + 1 + ' of ' + entries.length + ' · ' + label + ' · ' + text, true)
+      }
+      status('Checking measurements on this device…')
+      const plan = file.copy || (await mapFile(file.file, file.doc, page))
+      if (!current()) return
+      assignMap(plan, name, label, group)
+      if (!file.copy) {
+        if (pref) applyDesign(plan, pref, '')
+        if (!readyForPreview(plan) && !plan.scaleHint?.ratio) {
+          job.ocr = new AbortController()
+          progress.innerHTML = btn('skipScan', 'ArrowRight', 'Skip label scan', 'link')
+          const scan = await readLocal(plan, status, job.ocr.signal).catch(() => null)
+          if (!current()) return
+          if (scan && !job.ocr.signal.aborted) mergeMeasurements(plan, scan, true)
+          job.ocr = null
+          progress.innerHTML = ''
+        }
+      }
+      status('Saving to the team…')
+      const version = await sharedWrite(plan)
+      if (!current()) return
+      first ??= { plan, version }
+      saved.push(plan.key)
+      group = plan.projectId
     }
-    return
+  } catch (e) {
+    problem = e.message || 'Could not read this drawing. Check the file.'
   } finally {
     job.scanning = false
-    if (incoming !== job) doc?.loadingTask.destroy().catch(() => {})
+    progress.remove()
   }
+  if (!current()) return
+  if (!first) return importStatus(problem, false)
   releaseImport()
-  openPlan(result, true)
-  if (copy) return
-  if (analysis) return analyzePlan(true)
-  if (readyForPreview(result)) return autoPlan().catch(fail)
-  if (result.references?.length) notify('Found printed dimensions. Check a highlighted length.')
-  else if (!result.scaleHint?.ratio) await analyzePlan(false)
+  openPlan(first.plan, false, first.version)
+  if (problem)
+    dialog(
+      'Some maps were saved',
+      note(saved.length + ' of ' + entries.length + ' saved. ' + esc(problem), 'warn') +
+        btn('maps', 'Layers', 'View saved maps', 'wide'),
+    )
+  else
+    notify(
+      (saved.length === 1 ? 'Map saved.' : saved.length + ' maps saved.') +
+        ' Mark your rooms when ready. AI has not run.',
+    )
+}
+
+function mergeMeasurements(plan, result, local) {
+  plan.references = uniqueReferences([...(plan.references || []), ...result.references])
+  if (local && !plan.ppm && plan.suggestions && !plan.suggestions.ai) {
+    const old = plan.suggestions
+    plan.suggestions = omitDimensionLines(old, plan.references, plan.w, plan.h)
+    if (plan.suggestions.outline && JSON.stringify(plan.outline) === JSON.stringify(old.outline))
+      plan.outline = plan.suggestions.outline
+  }
+  plan.dimensionLabels = [
+    ...new Set([
+      ...(plan.dimensionLabels || []),
+      ...(result.labels || []),
+      ...result.references.map((r) => r.label),
+    ]),
+  ].slice(0, 40)
 }
 let activeScan
 function aiDialog(message = '') {
   dialog('Analyze with OpenAI', connectionPanel(p || emptyDesign, message))
 }
-function showDesign(importing = false) {
-  dialog(importing ? 'Import with AI' : 'Design & AI', designForm(p || emptyDesign, importing))
+function showDesign() {
+  if (!p) return
+  dialog('Design & AI', designForm(p))
   designChanged()
 }
 async function teamPanel() {
@@ -985,9 +1115,21 @@ async function teamPanel() {
 async function analyzePlan(ai) {
   if (!p.image || activeScan) return
   if (ai && !paired()) return aiDialog('The team connection changed. Reconnect and try again.')
+  const start = p
+  const initiatingUser = account
+  const wasOpen = modal.open
   if (ai && !(await flushed())) return
-  const start = p,
-    controller = new AbortController()
+  if (
+    !account ||
+    account !== initiatingUser ||
+    start !== p ||
+    activeScan ||
+    switching ||
+    incoming ||
+    wasOpen !== modal.open
+  )
+    return
+  const controller = new AbortController()
   activeScan = controller
   const title = ai ? 'Reading the plan with OpenAI' : 'Reading dimension labels'
   dialog(
@@ -1034,6 +1176,10 @@ async function analyzePlan(ai) {
         props.boundary)
     )
     if (!result.references.length && !geometry && !result.review?.length && !result.labels?.length) {
+      if (ai)
+        change(() => {
+          p.analyzedAt = Date.now()
+        })
       if (readyForPreview(p)) {
         if (ai) return await autoPlan().catch(fail)
         return notify('No new dimensions. Your existing measurements are available.')
@@ -1046,22 +1192,12 @@ async function analyzePlan(ai) {
     }
     change(() => {
       reset()
-      p.references = uniqueReferences([...(p.references || []), ...result.references])
-      if (!ai && !p.ppm && p.suggestions && !p.suggestions.ai) {
-        const old = p.suggestions
-        p.suggestions = omitDimensionLines(p.suggestions, p.references, p.w, p.h)
-        if (p.suggestions.outline && JSON.stringify(p.outline) === JSON.stringify(old.outline))
-          p.outline = p.suggestions.outline
-      }
-      p.dimensionLabels = [
-        ...new Set([
-          ...(p.dimensionLabels || []),
-          ...(result.labels || []),
-          ...result.references.map((r) => r.label),
-        ]),
-      ].slice(0, 40)
+      mergeMeasurements(p, result, !ai)
       if (result.variableScale) p.variableScale = true
-      if (ai) p.review = result.review || []
+      if (ai) {
+        p.review = result.review || []
+        p.analyzedAt = Date.now()
+      }
       if (geometry) {
         p.suggestions = props
       }
@@ -1079,7 +1215,7 @@ async function analyzePlan(ai) {
           : 'Select a dimension to inspect its endpoints. Confirm the scale before planning.'
         : 'Choose a printed length or mark a reference on the drawing.'
     })
-    if ((ai || !p.aps.length) && readyForPreview(p)) {
+    if (ai && readyForPreview(p)) {
       await autoPlan().catch(fail)
     } else
       notify(
@@ -1102,7 +1238,9 @@ function help() {
   dialog(
     'Quick guide',
     `<ol class="quickGuide">
-  <li><b>Import your plan.</b> Choose Import with AI, confirm your AP model and mounting height, then choose a file. Name it and select Create &amp; analyze. For an existing map, use Design &amp; AI → Analyze this plan.</li>
+  <li><b>Choose the drawings.</b> Use Import plan or drop files on the workspace. Name the project or select an existing one. Give each floor or building a map name. Choose Save &amp; measure to read dimensions on this device. AI stays off.</li>
+  <li><b>Mark your rooms.</b> Choose Add MDF or Add IDF and click the map. Repeat for each room. Use Maps to switch floors or Add map to bring in another drawing. You can leave and return at any time after Shared · Saved.</li>
+  <li><b>Choose how to plan each map.</b> Edit settings if needed. Analyze with AI sends the open drawing, settings and instructions to OpenAI and can incur charges. Auto-place APs uses local calculations only. Both check cable reach from the rooms on this map.</li>
   <li><b>Check the scale.</b> D1, D2 and similar tags identify measurements. When enough agree, a preview opens automatically after AI analysis. If asked for a distance, select a printed length and check the two endpoints, or click two points and enter the distance in feet.</li>
   <li><b>Compare layouts.</b> Balanced checks for APs that can be removed or spaced farther apart while keeping the same floor points at your target. When a second layout is available, select Standard to compare. Check how much of the floor reaches two APs. You can switch without another AI request.</li>
   <li><b>Check the preview.</b> Blue circles are APs. Use Drawing to inspect walls and rack rows. Select Place MDF on map and click your equipment room. The preview recalculates locations and cable runs. Add an IDF where needed.</li>
@@ -1133,8 +1271,18 @@ async function action(cmd) {
       return aiDialog()
     case 'design':
       return showDesign()
-    case 'importAI':
-      return showDesign(true)
+    case 'analyzeMap':
+      if (!p?.image || activeScan || modal.open || switching || managing) return
+      if (!s.aiConnected) return aiDialog()
+      return analyzePlan(true)
+    case 'setup':
+      home()
+      break
+    case 'maps':
+      if (await flushed()) return showMaps(arg || projectId(p))
+      return
+    case 'addMap':
+      return chooseMaps(arg || projectId(p))
     case 'loadDesign':
     case 'forgetDesign':
     case 'phrase':
@@ -1142,15 +1290,9 @@ async function action(cmd) {
     case 'designConnection':
     case 'previewDesign':
     case 'saveDesign':
-    case 'chooseAI':
     case 'analyzeDesign': {
       const design = readDesign(p || emptyDesign)
       if (!design) return
-      if (id === 'chooseAI') {
-        importingDesign = design
-        $('file').click()
-        return
-      }
       if (design.changed) change(() => design.apply(p), true)
       if (id === 'designConnection') return aiDialog()
       if (id === 'analyzeDesign') return analyzePlan(true)
@@ -1201,7 +1343,15 @@ async function action(cmd) {
       if (writing) return
       pendingWrite = null
       failure = null
-      return openPlan({ ...p, key: crypto.randomUUID(), name: p.name.slice(0, 90) + ' · Shared copy' }, true)
+      return openPlan(
+        {
+          ...p,
+          key: crypto.randomUUID(),
+          projectId: undefined,
+          name: p.name.slice(0, 90) + ' · Shared copy',
+        },
+        true,
+      )
     }
     case 'confirmReload':
       return dialog(
@@ -1288,7 +1438,7 @@ async function action(cmd) {
         ' dimension' +
         (group.length > 1 ? 's' : '') +
         (evidence.blocked ? ' · NTS estimate' : evidence.scanEstimate ? ' · estimate' : '')
-      return setScale(one ? ref.ppm : evidence.ppm, source, one || !evidence.canPreview)
+      return setScale(one ? ref.ppm : evidence.ppm, source)
     }
     case 'help':
       help()
@@ -1299,6 +1449,8 @@ async function action(cmd) {
       return projects(true, '', showTrash)
     case 'trashList':
       return projects(false, '', true)
+    case 'renameMap':
+    case 'trashMap':
     case 'rename':
     case 'trash':
       return promptProject(id, arg, n)
@@ -1307,9 +1459,9 @@ async function action(cmd) {
     case 'restore':
       return manageProject('restore', arg, n)
     case 'import':
-      return importing()
-    case 'choose':
-      $('file').click()
+      return chooseMaps()
+    case 'skipScan':
+      incoming?.ocr?.abort()
       return
     case 'open':
       return openShared(arg)
@@ -1318,10 +1470,15 @@ async function action(cmd) {
       return
     case 'export':
       return dialog(
-        'Export plan',
+        'Export current map',
         menu('print', 'Printer', 'Print or save PDF', 'Coverage map, routes and AP schedule') +
           menu('csv', 'Sheet', 'Cable schedule', 'CSV for installers and spreadsheets') +
-          menu('json', 'FileJson', 'Editable project', 'JSON backup with drawing and settings') +
+          menu(
+            'json',
+            'FileJson',
+            'Editable map',
+            'JSON backup of this floor with its drawing and settings',
+          ) +
           note('Files include floor plan details. Share only with the intended team.'),
       )
     case 'csv':
@@ -1486,7 +1643,10 @@ async function action(cmd) {
           s.tool = 'MDF'
         } else s.view = 'coverage'
       })
-      if (id === 'acceptDetect' && readyForPreview(p)) return autoPlan()
+      if (p.image && !p.aps.length) {
+        home()
+        render()
+      }
       return
     case 'lock':
       return change(() => (entry.locked = !entry.locked))
@@ -1541,21 +1701,22 @@ modal.addEventListener('input', (e) => {
   if (e.target.id === 'siteNotes') designChanged()
   if (e.target.id === 'teamUrl') e.target.setCustomValidity('')
 })
-$('file').addEventListener('cancel', () => {
-  importingDesign = null
-})
 modal.addEventListener('close', () => {
   if (modal.open) return
   placement?.abort()
+  const returnToSetup = preview?.base === p && !!p?.image && !p?.aps.length && s.proposals
   preview = null
-  importingDesign = null
   activeScan?.abort()
   releaseImport()
+  if (returnToSetup) {
+    home()
+    render()
+  }
 })
 $('file').addEventListener('change', (e) => {
-  const f = e.target.files[0]
+  const files = [...e.target.files]
   e.target.value = ''
-  intake(f).catch(fail)
+  intake(files, destination).catch(fail)
 })
 document.addEventListener('dragover', (e) => {
   e.preventDefault()
@@ -1574,7 +1735,7 @@ document.addEventListener('drop', (e) => {
   if (!e.dataTransfer.types.includes('Files')) return
   stage.classList.remove('dragover')
   if (editingProject() || preview || placement || activeScan) return
-  intake(e.dataTransfer.files[0]).catch(fail)
+  intake([...e.dataTransfer.files]).catch(fail)
 })
 side.addEventListener('change', (e) => {
   const input = e.target,
@@ -1809,7 +1970,11 @@ async function init(warning, user) {
     $('top').hidden = false
     document.querySelector('main').hidden = false
     observeHost()
-    stopHosted = watch('hosted', setHosted)
+    stopHosted = watch('hosted', (v) => {
+      setHosted(v)
+      if (p && account && !modal.open && !drag && !s.pending.length && ['main', 'setup'].includes(s.panel))
+        render(false, true)
+    })
     const current = activePlans()
     const deletedLink = plans.some((r) => r.id === requested && r.trashed)
     if (current.length) {
@@ -1821,6 +1986,11 @@ async function init(warning, user) {
     unsubscribeList = watchList(
       (items) => {
         plans = items
+        if (p && account && s.mapCount !== (mapsFor(plans, projectId(p)).length || 1)) {
+          mapInfo()
+          $('top').innerHTML = top(p, s)
+          if (s.panel === 'setup') side.innerHTML = panel(p, s)
+        }
         projectRows()
         handleRemoteTrash()
         const r = items.find((item) => item.id === p?.key)

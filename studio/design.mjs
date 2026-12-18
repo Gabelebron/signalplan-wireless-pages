@@ -18,6 +18,7 @@ import { admin, hosted } from './team.mjs'
 import { hosting } from './relay.mjs'
 import { inFeet, fromFeet } from './units.mjs'
 import { clamp } from './engine.mjs'
+import { mapTitle } from './maps.mjs'
 import { instructions } from '../backend/engineering.mjs'
 
 const $ = (key) => document.getElementById(key)
@@ -40,9 +41,9 @@ const labels = {
 }
 const key = (k) => 'pref-' + k
 const input = (k) => $(key(k))
-export function designForm(p, importing = false) {
+export function designForm(p) {
   const saved = savedPreferences(limits)
-  const c = importing && saved ? saved : preferences(p.cfg)
+  const c = preferences(p.cfg)
   const field = (k) => {
     const id = key(k)
     if (choices[k]) return select(id, labels[k], choices[k], c[k])
@@ -61,12 +62,12 @@ export function designForm(p, importing = false) {
       'required',
     )
   }
-  const notes = importing ? '' : p.instructions || ''
-  const send = paired() && (p.image || importing)
-  return `<div class="design" id="design" data-importing="${importing}">
-  <div class="designIntro"><div class="designIcon">${icon('Sparkles', 20)}</div><div><strong>${importing ? 'New floor plan' : esc(p.name)}</strong>
+  const notes = p.instructions || ''
+  const send = paired() && p.image
+  return `<div class="design" id="design">
+  <div class="designIntro"><div class="designIcon">${icon('Sparkles', 20)}</div><div><strong>${esc(mapTitle(p))}</strong>
   <p>${paired() ? 'Team AI · GPT-6.3 Astra' : 'Local calculations ready · AI optional'}</p></div>
-  ${!importing ? btn('designConnection', paired() ? 'Settings2' : 'Plus', paired() ? 'Connection' : 'Connect AI', 'link') : ''}</div>
+  ${btn('designConnection', paired() ? 'Settings2' : 'Plus', paired() ? 'Connection' : 'Connect AI', 'link')}</div>
   <div class="designHead"><h3>Design preferences</h3>${saved ? btn('loadDesign', 'RotateCcw', 'Use my defaults', 'link') : ''}</div>
   <div class="designGrid">${['facility', 'primaryDevice', 'model', 'height', 'target', 'channelLimit', 'rackLoad', 'priority', 'redundancy'].map(field).join('')}</div>
   <div id="gainField">${field('gain')}</div>
@@ -74,7 +75,7 @@ export function designForm(p, importing = false) {
   <details id="advancedDesign"><summary>Client, spacing and cable assumptions</summary>
   <div class="designGrid small">${['client', 'device', 'spacing', 'rise'].map(field).join('')}</div>
   <p>Verify client settings and vertical cable travel on site. Use planning settings to adjust radio power and clearances.</p></details>
-  ${!importing && p.racks.length ? `<label class="tick" id="allRacks"><input id="updateRacks" type="checkbox">Apply this load to all ${p.racks.length} existing rack rows</label>` : ''}
+  ${p.racks.length ? `<label class="tick" id="allRacks"><input id="updateRacks" type="checkbox">Apply this load to all ${p.racks.length} existing rack rows</label>` : ''}
   <div class="designHead"><label for="siteNotes">Additional instructions</label><small id="noteCount">${notes.length} / 1400</small></div>
   <textarea id="siteNotes" maxlength="1400" rows="3" placeholder="For example, the freezer needs coverage. Flag the loading dock for roaming checks.">${esc(notes)}</textarea>
   <div class="suggestText">${samples.map((x, i) => btn('phrase:' + i, 'Plus', esc(x), '')).join('')}</div>
@@ -82,11 +83,11 @@ export function designForm(p, importing = false) {
   <details class="master"><summary>${icon('BookOpen', 15)} Wireless engineering prompt</summary><p>${esc(instructions)}</p></details>
   <label class="tick remember"><input type="checkbox" id="saveDefaults">Use these settings for my future imports here</label>
   ${saved ? btn('forgetDesign', '', 'Clear saved defaults', 'link') : ''}
-  ${send ? `<p class="disclose">AI analysis sends the ${importing ? 'selected' : 'current'} floor image, these settings and instructions to OpenAI through the team service. Only send approved plans. API charges apply.</p>` : ''}
+  ${send ? `<p class="disclose">AI analysis sends the current map image, these settings and instructions to OpenAI through the team service. Only send approved plans. API charges apply.</p>` : ''}
   <div class="designFoot">
-    ${importing ? btn('close', '', 'Cancel') : btn('saveDesign', 'Check', 'Save design', send ? '' : 'primary')}
-    ${!importing && readyForPreview(p) ? btn('previewDesign', 'Radio', 'Save & preview APs', send ? '' : 'outline') : ''}
-    ${send ? btn(importing ? 'chooseAI' : 'analyzeDesign', 'Sparkles', importing ? 'Choose file' : 'Analyze this plan', 'ai') : ''}
+    ${btn('saveDesign', 'Check', 'Save design', send ? '' : 'primary')}
+    ${readyForPreview(p) ? btn('previewDesign', 'Radio', 'Preview without AI', send ? '' : 'outline') : ''}
+    ${send ? btn('analyzeDesign', 'Sparkles', 'Analyze with AI', 'ai') : ''}
   </div></div>`
 }
 
@@ -151,7 +152,6 @@ export function designHelper(id, arg) {
 }
 export function readDesign(p) {
   const cfg = preferences(p.cfg)
-  const importing = $('design').dataset.importing === 'true'
   for (const k of designKeys) {
     const el = input(k)
     if (el.disabled) continue
@@ -165,7 +165,7 @@ export function readDesign(p) {
     else if (k === 'channelLimit') cfg[k] = Math.min(100, fromFeet(v))
     else {
       const base = feetFields.includes(k) ? inFeet(cfg[k]) : cfg[k]
-      if (importing || v !== base) cfg[k] = clamp(feetFields.includes(k) ? fromFeet(v) : v, ...limits[k])
+      if (v !== base) cfg[k] = clamp(feetFields.includes(k) ? fromFeet(v) : v, ...limits[k])
     }
   }
   if (!$('siteNotes').reportValidity()) return
@@ -191,7 +191,7 @@ export function connectionPanel(p, warning = '') {
       (p.image
         ? note(
             'Analysis sends this image, visible labels, settings and site instructions to OpenAI via the team service. Only analyze approved drawings. API charges apply.',
-          ) + btn('readAI', 'Sparkles', 'Analyze this plan', 'wide ai')
+          ) + btn('readAI', 'Sparkles', 'Analyze with AI', 'wide ai')
         : note('Import a drawing to analyze it.')) +
       (hosting() ? btn('disconnect', '', 'Disconnect team helper', 'wide') : '')
     : admin

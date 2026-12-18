@@ -2754,6 +2754,456 @@ dialog:has(.layoutReview) .modalBody {
     font-size: 20px;
   }
 }
+
+/* Shared projects and floor setup */
+#nameField[hidden] {
+  display: none;
+}
+#projectForm .field + .field {
+  margin-top: 12px;
+}
+.importMap {
+  background: #f4f7fc;
+  border: 1px solid #e0e8f4;
+  border-radius: 12px;
+  padding: 14px;
+  margin: 14px 0;
+}
+.importMap .fileLabel,
+.setupMeasure > div,
+.mapProject,
+.setupDesign > div,
+.setupDesign .aiRecord,
+.roomTags {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.importMap .fileLabel {
+  color: #435c77;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
+}
+.importMap .fileLabel .ico {
+  flex-shrink: 0;
+  color: #315ac2;
+}
+.importMap small {
+  display: block;
+  color: #526682;
+  line-height: 1.45;
+  margin-top: 6px;
+}
+.importMap .field > input {
+  font-size: 14px;
+  font-weight: 500;
+  background: white;
+  min-height: 39px;
+}
+.importProgress:not(:empty) {
+  text-align: center;
+}
+#projectForm[aria-busy='true'] #nameHint {
+  color: #195abb;
+  font-weight: 600;
+}
+#projectForm[aria-busy='true'] .projectButtons {
+  display: none;
+}
+.mapLibrary .mapProject {
+  justify-content: space-between;
+  gap: 18px;
+}
+.mapProject > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mapProject strong {
+  display: block;
+  font-size: 18px;
+  margin-top: 4px;
+}
+.mapProject small {
+  color: #586c83;
+}
+.mapProject button {
+  flex-shrink: 0;
+}
+.mapLibrary .projectRow {
+  padding-right: 5px;
+}
+.mapLibrary .link {
+  margin-top: 12px;
+}
+.mapGroupLink {
+  font-size: 12px;
+}
+#top .crumb {
+  flex: 1;
+  gap: 4px;
+}
+#top .crumb .name {
+  flex: 1;
+  max-width: max-content;
+}
+#top .crumb .mapName {
+  border-left: 1px solid #dce4ee;
+  border-radius: 0;
+  padding-left: 12px;
+}
+#top .mapName small {
+  color: #08766d;
+}
+#top .name .ico {
+  flex-shrink: 0;
+}
+#panel .phead .link {
+  padding: 4px 8px;
+  font-size: 12px;
+  min-height: 29px;
+}
+.mapSetup {
+  font-size: 13px;
+  line-height: 1.45;
+  padding-bottom: 10px;
+}
+.mapSetup p {
+  font-size: 13px;
+  color: #52647b;
+  margin: 6px 0 10px;
+  line-height: 1.45;
+}
+.mapSetup h3 {
+  font-size: 14px;
+}
+.mapSetup h3 span {
+  display: inline-block;
+  font-size: 12px;
+  border-radius: 8px;
+  padding: 0 6px;
+  color: #324c86;
+  background: #edf2fb;
+  margin-left: 3px;
+}
+.setupMeasure {
+  background: #ecf8f6;
+  color: #10675d;
+  border: 1px solid #d2efe7;
+  border-radius: 12px;
+  padding: 10px 14px 12px;
+}
+.setupMeasure.pending {
+  background: #f5f7fc;
+  border-color: #e4eaf4;
+  color: #425774;
+}
+.setupMeasure > div {
+  font-size: 12px;
+}
+.mapSetup .link {
+  font-size: 12px;
+  min-height: 22px;
+  padding: 0;
+}
+.setupMeasure .link,
+.setupDesign .link {
+  margin-left: auto;
+}
+.setupMeasure strong {
+  display: block;
+  font-size: 19px;
+  color: #1a3456;
+  letter-spacing: -0.025em;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.setupMeasure p {
+  font-size: 12px;
+  margin: 3px 0 0;
+}
+.setupRooms {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+.setupRooms .split {
+  margin: 0;
+}
+.setupRooms .split button {
+  margin: 0;
+  min-height: 39px;
+  color: #164bb5;
+  background: #f6f9ff;
+  border: 1px solid #cbdbf5;
+}
+.setupRooms .split button:hover {
+  background: #e7f0ff;
+}
+.roomTags {
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.roomTags .roomTag {
+  min-height: 28px;
+  border: 0;
+  background: #edf2f9;
+  color: #28435f;
+  font-size: 12px;
+  padding: 3px 8px;
+  gap: 5px;
+}
+.roomTag:hover {
+  background: #dce8fa;
+}
+.roomTag .ico {
+  width: 14px;
+}
+.setupDesign {
+  padding: 12px 0 0;
+}
+.setupDesign .aiRecord {
+  font-size: 12px;
+  color: #5a4b99;
+}
+.mapSetup .moreMap {
+  display: flex;
+  margin-top: 9px;
+}
+.planActions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+}
+.planActions > .wide {
+  margin: 0;
+  min-height: 39px;
+  font-size: 14px;
+  width: 100%;
+}
+.planActions > small {
+  font-size: 11px;
+  text-align: center;
+  color: #50647d;
+  line-height: 1.4;
+  display: block;
+  margin: 0 1px 4px;
+}
+.planActions .localAP,
+.planActions .primary {
+  background: white;
+  border: 1px solid #cbd7e7;
+  color: #264365;
+}
+.planActions .localAP:hover,
+.planActions .primary:hover {
+  background: #f2f6fb;
+}
+.planActions .localAP small {
+  font-size: 10px;
+  border-radius: 6px;
+  padding: 2px 6px;
+  background: #edf2f7;
+  color: #465978;
+}
+@media (min-width: 861px) and (max-height: 790px) {
+  .setupRooms {
+    padding: 11px 0;
+  }
+  .mapSetup p {
+    margin: 4px 0 7px;
+  }
+  .mapSetup .setupMeasure p {
+    margin: 1px 0 0;
+  }
+  .setupDesign {
+    padding-top: 9px;
+  }
+  #panel .foot:has(.planActions) {
+    padding-top: 10px;
+    padding-bottom: 11px;
+  }
+}
+@media (max-width: 1150px) {
+  #top .name {
+    gap: 5px;
+  }
+}
+@media (max-width: 970px) {
+  #top .name > .ico:first-child {
+    display: none;
+  }
+  #top .crumb {
+    padding-left: 2px;
+  }
+  #top .actions button span {
+    display: none;
+  }
+}
+@media (max-width: 860px) {
+  .planActions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+  }
+  .planActions > .wide {
+    min-height: 36px;
+    font-size: 12px;
+    padding: 2px 6px;
+  }
+  .planActions > small {
+    grid-column: 1/-1;
+    grid-row: 2;
+    margin: 0;
+  }
+  .planActions .localAP .ico {
+    display: none;
+  }
+  .setupRooms {
+    padding: 9px 0;
+  }
+  .setupMeasure {
+    padding: 7px 12px;
+  }
+  .mapSetup .setupMeasure strong {
+    font-size: 16px;
+  }
+}
+@media (max-width: 680px) {
+  #top .name .ico {
+    display: none;
+  }
+  #top .crumb .name {
+    padding: 0 3px;
+    font-size: 12px;
+    min-width: 37px;
+  }
+  #top .crumb .mapName {
+    padding-left: 5px;
+  }
+  #top .crumb .name span {
+    max-width: 100%;
+  }
+  #top .crumb .badge {
+    display: none;
+  }
+  .projectRow .mapGroupLink {
+    padding: 0 6px;
+  }
+}
+@media (max-width: 500px) {
+  #top .actions .guideBtn {
+    display: none;
+  }
+  #top .crumb .name:first-child {
+    display: none;
+  }
+  #top .crumb .mapName {
+    border-left: 0;
+  }
+}
+
+@media (min-width: 971px) and (max-width: 1450px) {
+  #top {
+    gap: 12px;
+    padding: 0 16px;
+  }
+  #top .actions {
+    gap: 7px;
+  }
+  #top .guideBtn span,
+  #top .actions [data-act='team'] span {
+    display: none;
+  }
+  #top .crumb {
+    padding-left: 5px;
+  }
+  #top .crumb .name {
+    max-width: 52%;
+  }
+}
+@media (min-width: 1151px) and (max-width: 1310px) {
+  #top .brand span,
+  #top .dark .ico:last-child,
+  #top .dark span {
+    display: none;
+  }
+}
+#top .name span {
+  white-space: nowrap;
+  display: block;
+}
+.mapSetup .setupMeasure.pending .link {
+  color: #164cb2;
+}
+.mapSetup .setupMeasure.pending > button {
+  margin-top: 6px;
+}
+#projectForm[aria-busy='true'] .importMap,
+#projectForm[aria-busy='true'] label.field {
+  display: none;
+}
+#projectForm[aria-busy='true'] #nameHint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+#projectForm[aria-busy='true'] #nameHint:before {
+  content: '';
+  display: block;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border: 2px solid #c8dbf0;
+  border-top-color: #2458ad;
+  border-radius: 50%;
+  animation: mapRead 1s linear infinite;
+}
+@keyframes mapRead {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #projectForm[aria-busy='true'] #nameHint:before {
+    animation: none;
+  }
+}
+@media (max-width: 860px) {
+  .mapSetup {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .mapSetup .setupRooms {
+    order: -1;
+    padding: 3px 0 10px;
+    border-bottom: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .mapSetup .setupRooms .split {
+    order: 1;
+  }
+  .mapSetup .setupRooms p {
+    order: 2;
+    margin: 0;
+    font-size: 12px;
+  }
+  .mapSetup .roomTags {
+    order: 3;
+    margin-top: 2px;
+  }
+  .mapSetup .setupRooms .split button {
+    min-height: 35px;
+  }
+  .mapSetup > .link {
+    align-self: flex-start;
+    margin-top: 7px;
+  }
+}
 @media print {
   @page {
     size: landscape;

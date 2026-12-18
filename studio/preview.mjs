@@ -1,3 +1,4 @@
+import { mapTitle } from './maps.mjs'
 import { bounds, percent, channelLimit, distance, crosses, hits } from './engine.mjs'
 import { ft, inFeet } from './units.mjs'
 import { scaleEvidence } from './dimensions.mjs'
@@ -136,7 +137,7 @@ export function layoutReview(original, preview, before) {
     </div>
     <div class="previewSide">
       <div class="previewInfo">
-        <div class="previewModel">Aruba ${esc(c.model)} · ${esc(p.name)}</div>
+        <div class="previewModel">Aruba ${esc(c.model)} · ${esc(mapTitle(p))}</div>
         <div class="previewMetrics"><div><strong>${n}</strong>Proposed APs</div><div><strong>${signal}</strong>Est. coverage</div></div>
         ${densityPanel(preview, original)}
         <div class="roomCheck">

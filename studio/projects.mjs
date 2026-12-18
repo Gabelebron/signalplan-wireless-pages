@@ -1,7 +1,7 @@
 import { account, sdk, path, value, watch } from './team.mjs'
 import { validate } from './schema.mjs'
 import { catalogFromPayload, fromShared } from './imports.mjs'
-const validId = (id) => typeof id === 'string' && /^[a-z0-9-]{1,80}$/.test(id)
+import { validId, mapMeta, projectId } from './maps.mjs'
 const listFrom = (items) =>
   Object.entries(items || {})
     .filter(([id, m]) => validId(id) && typeof m?.name === 'string' && Number.isSafeInteger(m.revision))
@@ -24,6 +24,7 @@ export async function sharedWrite(plan, revision = 0, operation = crypto.randomU
   const { image, ...drawing } = plan
   const meta = {
     name: plan.name,
+    ...mapMeta(plan),
     revision: revision + 1,
     operation,
     author: account.uid,
@@ -46,9 +47,13 @@ const listingChanged = 'The team changed this project. Refresh Projects and try 
 export function listingPatch(record, action, name, body, author, updated, operation) {
   const { id, revision, trashed } = record
   if (!validId(id) || !Number.isSafeInteger(revision) || !author) throw Error(listingChanged)
-  if (!['rename', 'trash', 'restore'].includes(action) || !!trashed !== (action === 'restore'))
+  if (!['rename', 'renameMap', 'trash', 'restore'].includes(action) || !!trashed !== (action === 'restore'))
     throw Error(listingChanged)
   const meta = {
+    ...(record.projectId ? { projectId: projectId(record) } : {}),
+    ...(record.mapName ? { mapName: record.mapName } : {}),
+    ...(Number.isInteger(record.rooms) ? { rooms: record.rooms } : {}),
+    ...(record.analyzedAt ? { analyzedAt: record.analyzedAt } : {}),
     name: record.name,
     aps: record.aps,
     walls: record.walls,
@@ -61,29 +66,56 @@ export function listingPatch(record, action, name, body, author, updated, operat
     ['catalog/' + id]: meta,
     ['projects/' + id + '/revision']: meta.revision,
   }
-  if (action === 'rename') {
+  if (action === 'rename' || action === 'renameMap') {
     const title = name.trim()
-    if (!title || title.length > 299) throw Error('Choose a name between 1 and 299 characters.')
-    meta.name = title
-    patch['projects/' + id + '/body'] = JSON.stringify({ ...JSON.parse(body), name: title })
+    const key = action === 'renameMap' ? 'mapName' : 'name'
+    if (!title || title.length > (key === 'mapName' ? 120 : 299)) throw Error('Please check the name.')
+    meta[key] = title
+    patch['projects/' + id + '/body'] = JSON.stringify({ ...JSON.parse(body), [key]: title })
   } else {
+    if (action === 'restore' && name) {
+      if (
+        typeof name.name !== 'string' ||
+        !name.name.trim() ||
+        name.name.length > 299 ||
+        typeof name.mapName !== 'string' ||
+        !name.mapName.trim() ||
+        name.mapName.length > 120
+      )
+        throw Error(listingChanged)
+      meta.name = name.name
+      meta.mapName = name.mapName
+      patch['projects/' + id + '/body'] = JSON.stringify({
+        ...JSON.parse(body),
+        name: meta.name,
+        mapName: meta.mapName,
+      })
+    }
     if (action === 'trash') meta.trashed = true
     patch['projects/' + id + '/trashed'] = action === 'trash' ? true : null
   }
   return patch
 }
 
-export async function updateListing(record, action, name) {
+export async function updateListing(record, action, name, records = [record]) {
   if (!account || !validId(record?.id)) throw Error(listingChanged)
-  let body
-  if (action === 'rename') {
-    const entry = await value('projects/' + record.id)
-    if (!entry || entry.revision !== record.revision || entry.trashed) throw Error(listingChanged)
-    body = entry.body
-  }
   const operation = crypto.randomUUID()
-  const patch = listingPatch(record, action, name, body, account?.uid, sdk.serverTimestamp(), operation)
-  return commit(record.id, record.revision, operation, patch, true)
+  const uid = account.uid
+  const patches = await Promise.all(
+    records.map(async (r) => {
+      if (!validId(r.id) || projectId(r) !== projectId(record)) throw Error(listingChanged)
+      let body
+      if (action === 'rename' || action === 'renameMap' || (action === 'restore' && name)) {
+        const entry = await value('projects/' + r.id)
+        if (!entry || entry.revision !== r.revision || !!entry.trashed !== (action === 'restore'))
+          throw Error(listingChanged)
+        body = entry.body
+      }
+      return listingPatch(r, action, name, body, uid, sdk.serverTimestamp(), operation)
+    }),
+  )
+  if (account?.uid !== uid || !records.some((r) => r.id === record.id)) throw Error(listingChanged)
+  return commit(record.id, record.revision, operation, Object.assign({}, ...patches), true)
 }
 
 async function commit(id, revision, operation, patch, listing = false) {

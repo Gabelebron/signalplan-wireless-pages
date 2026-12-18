@@ -1,3 +1,4 @@
+import { validId } from './maps.mjs'
 import { materials, models, validOutline, distance } from './engine.mjs'
 import { checkDesign, notesOK } from './preferences.mjs'
 import { parseLength } from './dimensions.mjs'
@@ -48,6 +49,11 @@ export function validate(p) {
   list(p.racks, 500, (q) => rect(q) && barrier(q))
   list(p.omit, 300, rect)
   if (p.zones !== undefined) list(p.zones, 150, rect)
+  if (p.projectId !== undefined) assert(validId(p.projectId))
+  if (p.mapName !== undefined)
+    assert(typeof p.mapName === 'string' && p.mapName.trim().length > 0 && p.mapName.length <= 120)
+  if (p.analyzedAt !== undefined)
+    assert(Number.isSafeInteger(p.analyzedAt) && range(p.analyzedAt, 1, 8640000000000000))
   if (p.review !== undefined) list(p.review, 8, (t) => typeof t === 'string' && t.length <= 220)
   list(p.walls, 1000, (q) => point(q.a) && point(q.b) && barrier(q))
   list(p.rooms, 100, (q) => point(q) && /^(MDF|IDF)\d+$/.test(q.id) && typeof q.id === 'string')
