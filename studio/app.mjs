@@ -59,6 +59,7 @@ import { designForm, designChanged, designHelper, readDesign, connectionPanel } 
 import { savedPreferences, applyDesign, rackStyle } from './preferences.mjs'
 import {
   calculateLayout,
+  selectDensity,
   featureSelection,
   nextRoom,
   prepareLayout,
@@ -536,7 +537,7 @@ function calculateInBackground(plan, signal) {
       }
     }
     try {
-      worker = new Worker(new URL('./placement-worker.mjs?v=12', import.meta.url), { type: 'module' })
+      worker = new Worker(new URL('./placement-worker.mjs?v=13', import.meta.url), { type: 'module' })
       signal.addEventListener('abort', cancel, { once: true })
       worker.onmessage = ({ data }) => finish(data.layout, data.error)
       worker.onerror = (e) => {
@@ -616,7 +617,14 @@ async function autoPlan(extraRooms, view = 'coverage') {
         btn('close', 'ArrowLeft', 'Review plan', 'wide'),
     )
   }
-  preview = { ...proposal, base, view, extraRooms, heat: heatImage(proposal.stats, plan.cfg.target) }
+  const preference = preview?.base === base ? preview.preference : 'balanced'
+  showDensity({ ...proposal, base, view, extraRooms }, preference)
+}
+function showDensity(proposal, preference) {
+  preview = selectDensity(proposal, preference)
+  preview.preference = preference
+  preview.heat = heatImage(preview.stats, preview.floor.cfg.target)
+  preview.error = ''
   drawPreview()
 }
 function markPreview(e, svg) {
@@ -1096,6 +1104,7 @@ function help() {
     `<ol class="quickGuide">
   <li><b>Import your plan.</b> Choose Import with AI, confirm your AP model and mounting height, then choose a file. Name it and select Create &amp; analyze. For an existing map, use Design &amp; AI → Analyze this plan.</li>
   <li><b>Check the scale.</b> D1, D2 and similar tags identify measurements. When enough agree, a preview opens automatically after AI analysis. If asked for a distance, select a printed length and check the two endpoints, or click two points and enter the distance in feet.</li>
+  <li><b>Compare layouts.</b> Balanced checks for APs that can be removed or spaced farther apart while keeping the same floor points at your target. When a second layout is available, select Standard to compare. Check how much of the floor reaches two APs. You can switch without another AI request.</li>
   <li><b>Check the preview.</b> Blue circles are APs. Use Drawing to inspect walls and rack rows. Select Place MDF on map and click your equipment room. The preview recalculates locations and cable runs. Add an IDF where needed.</li>
   <li><b>Save the layout.</b> Choose Apply estimate or Apply layout. Coverage shows estimated signal. Cabling lists runs in feet. Click a run to trace tray bends and check allowances. Verify scale, mount heights, coverage and routes on site.</li>
   <li><b>Make changes.</b> Auto-place APs previews the whole floor without a new AI request. Add one AP manually waits for a map click. Manually placed or moved APs stay pinned until you unpin them.</li></ol>
@@ -1361,6 +1370,11 @@ async function action(cmd) {
       break
     case 'auto':
       return autoPlan()
+    case 'density':
+      if (!preview || preview.base !== p || preview.marking || !['balanced', 'standard'].includes(arg)) return
+      showDensity(preview, arg)
+      modal.querySelector('[data-act="density:' + arg + '"]')?.focus({ preventScroll: true })
+      return
     case 'previewView':
     case 'previewRoom':
     case 'previewRoomStop':

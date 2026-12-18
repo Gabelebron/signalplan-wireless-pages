@@ -2545,6 +2545,63 @@ dialog:has(.layoutReview) .modalBody {
   font-weight: 560;
   overflow-wrap: anywhere;
 }
+.densityPanel {
+  margin: 0 0 12px;
+  padding-bottom: 11px;
+  border-bottom: 1px solid var(--line);
+}
+.densityTitle,
+.densityReadout {
+  font-size: 12px;
+  color: #466079;
+}
+.densityTitle {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.densityTitle b {
+  color: #172f49;
+  font-size: 13px;
+}
+.densityOptions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-radius: 11px;
+  background: #edf2f8;
+  padding: 3px;
+  margin: 6px 0 8px;
+  gap: 3px;
+}
+.densityOptions button {
+  min-height: 34px;
+  padding: 3px 5px;
+  font-size: 12px;
+  color: #405872;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  gap: 7px;
+}
+.densityOptions strong {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.densityOptions button[aria-pressed='true'] {
+  color: #124eaf;
+  background: white;
+  border-color: #c2d6f3;
+  box-shadow: 0 2px 4px #24456e14;
+}
+.densityOptions button:hover:not(:disabled) {
+  border-color: #a4bbd7;
+}
+.densityReadout .row {
+  padding: 2px 0;
+}
+.previewInfo .densityPanel p {
+  margin-bottom: 0;
+}
 .previewMetrics {
   display: flex;
   margin: 13px 0;

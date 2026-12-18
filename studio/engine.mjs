@@ -228,13 +228,16 @@ export function prioritySamples(p, samples) {
   }
   return samples
 }
-export function survey(p, res = 90) {
+export function survey(p, res = 90, byMount) {
   const rf = radio(p)
   if (!rf || !p.aps.length) return null
   const samples = prioritySamples(p, grid(p, res))
   let primary = 0,
     secondary = 0
-  for (const q of samples.cells) {
+  // Collect footprints during planning so spacing checks use exactly the
+  // same samples and radio predictions as the displayed coverage map.
+  if (byMount) for (const a of p.aps) byMount.set(a, [])
+  for (const [i, q] of samples.cells.entries()) {
     let best = -Infinity,
       count = 0
     for (const a of p.aps) {
@@ -243,7 +246,10 @@ export function survey(p, res = 90) {
       if (count && (a.x - q.x) ** 2 + (a.y - q.y) ** 2 > rf.radius2) continue
       const signal = rf.predict(a, q)
       best = Math.max(best, signal)
-      if (signal >= p.cfg.target) count++
+      if (signal >= p.cfg.target) {
+        count++
+        if (byMount) byMount.get(a).push(i)
+      }
     }
     q.db = best
     q.count = count

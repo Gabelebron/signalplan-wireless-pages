@@ -1,5 +1,6 @@
+import { balanceSpacing } from './balance.mjs?v=13'
 import { scaleEvidence } from './dimensions.mjs'
-import { radio, optimize, cable, checkAll, survey } from './engine.mjs'
+import { radio, optimize, cable, checkAll, survey } from './engine.mjs?v=13'
 
 export function featureSelection(p) {
   const a = p.suggestions
@@ -57,8 +58,27 @@ export function calculateLayout(plan) {
   const proposed = optimize(plan)
   if (!proposed.aps.length) return null
   const floor = { ...plan, aps: proposed.aps }
-  const wires = floor.aps.map((a) => cable(floor, a))
-  const stats = survey(floor)
-  if (!stats) return null
-  return { floor, unwired: proposed.unwired, stats, wires, issues: checkAll(floor) }
+  const byMount = new Map()
+  const originalStats = survey(floor, 90, byMount)
+  if (!originalStats) return null
+  const balanced = balanceSpacing(floor, originalStats, byMount)
+  const evaluate = (aps, stats) => {
+    const plan = { ...floor, aps }
+    return { aps, stats, wires: aps.map((a) => cable(plan, a)), issues: checkAll(plan) }
+  }
+  const original = evaluate(floor.aps, originalStats)
+  const choices = { balanced: original }
+  if (balanced !== floor.aps) {
+    choices.balanced = evaluate(balanced, survey({ ...floor, aps: balanced }))
+    choices.standard = original
+  }
+  return selectDensity({ floor, choices, unwired: proposed.unwired }, 'balanced')
+}
+
+// Both previews come from the same floor. Changing density never requests a
+// second analysis, modifies the saved layout, or changes the design settings.
+export function selectDensity(proposal, mode) {
+  const density = mode === 'standard' && proposal.choices.standard ? 'standard' : 'balanced'
+  const { aps, ...metrics } = proposal.choices[density]
+  return { ...proposal, ...metrics, density, floor: { ...proposal.floor, aps } }
 }

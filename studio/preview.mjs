@@ -1,13 +1,15 @@
-import { bounds, percent, channelLimit } from './engine.mjs'
+import { bounds, percent, channelLimit, distance, crosses, hits } from './engine.mjs'
 import { ft, inFeet } from './units.mjs'
 import { scaleEvidence } from './dimensions.mjs'
-import { svgContents } from './map.mjs'
+import { apLabel, svgContents } from './map.mjs'
 import { btn, esc, icon, note, row, sizeText, reviewNotes } from './ui.mjs'
 
 export function previewDrawing(preview) {
   const { floor, view, marking } = preview
   const b = bounds([...floor.outline, ...floor.aps, ...floor.rooms])
-  const unit = Math.max(b.w, b.h) / (floor.aps.length > 35 ? 680 : 445)
+  // Keep the map and marker sizes stable when comparing the two proposals.
+  const count = preview.choices?.standard?.aps.length ?? floor.aps.length
+  const unit = Math.max(b.w, b.h) / (count > 35 ? 680 : 445)
   const pad = 27 * unit
   const box = [b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2].join(' ')
   const state = { ...preview, tool: 'preview', pending: [], showPins: true, layer: 'all', opacity: 1 }
@@ -16,6 +18,48 @@ export function previewDrawing(preview) {
     .replaceAll('id="', 'id="proposal-')
     .replaceAll('url(#', 'url(#proposal-')
   return `<svg id="proposalMap" role="img" aria-label="Proposed ${view} map with ${floor.aps.length} access points" viewBox="${box}" class="${marking ? 'locating' : ''}">${svg}</svg>`
+}
+
+function densityPanel(preview, original) {
+  const { choices, density, floor, stats, marking } = preview
+  let pair
+  for (const [i, a] of floor.aps.entries())
+    for (let j = i + 1; j < floor.aps.length; j++) {
+      const b = floor.aps[j]
+      const d = distance(a, b)
+      if (!pair || d < pair.d) pair = { a, b, d }
+    }
+  let explanation = ''
+  if (pair && pair.d < 0.5 * floor.ppm * floor.cfg.spacing) {
+    const { a, b } = pair
+    const walls = floor.walls.filter((w) => w.loss > 0 && crosses(a, b, w)).length
+    const racks = floor.racks.filter((r) => r.loss > 0 && hits(a, b, r)).length
+    const barriers = [
+      walls && (walls === 1 ? '1 wall' : walls + ' walls'),
+      racks && (racks === 1 ? '1 rack row' : racks + ' rack rows'),
+    ]
+      .filter(Boolean)
+      .join(' and ')
+    const labels = esc(apLabel(a)) + ' and ' + esc(apLabel(b))
+    explanation = barriers
+      ? `<p>${barriers} ${walls + racks === 1 ? 'separates' : 'separate'} ${labels}.</p>`
+      : `<p>Review the spacing between ${labels}.</p>`
+  }
+  const comparison = original.aps.length
+    ? `<span>Saved · ${original.aps.length} AP${original.aps.length === 1 ? '' : 's'}</span>`
+    : ''
+  const controls = choices?.standard
+    ? `<div class="densityTitle"><b>AP density</b>${comparison}</div>
+    <div class="densityOptions" role="group" aria-label="AP density">
+      ${['balanced', 'standard'].map((key) => btn('density:' + key, '', `${key === 'balanced' ? 'Balanced' : 'Standard'} <strong>${choices[key].aps.length}</strong>`, '', `aria-pressed="${density === key}" ${marking ? 'disabled' : ''}`)).join('')}
+    </div>`
+    : ''
+  if (!pair && !controls) return ''
+  return `<section class="densityPanel">${controls}
+    <div class="densityReadout" aria-live="polite">
+      ${pair ? row('Closest pair', ft(pair.d / floor.ppm)) : ''}
+      ${row('2+ APs at target', percent(stats.secondary, stats.n))}
+    </div>${explanation}</section>`
 }
 
 export function layoutReview(original, preview, before) {
@@ -50,7 +94,6 @@ export function layoutReview(original, preview, before) {
         : 'Estimated 5 GHz signal at ' + c.target + ' dBm · Red areas are below target.'
   const details =
     (before ? row('Current coverage', percent(before.primary, before.n)) : '') +
-    row('Two APs at target', percent(stats.secondary, stats.n)) +
     (stats.focusTotal
       ? row(
           'Priority areas · ' + (c.redundancy === 'dual' ? '2+ APs' : '1+ AP'),
@@ -95,6 +138,7 @@ export function layoutReview(original, preview, before) {
       <div class="previewInfo">
         <div class="previewModel">Aruba ${esc(c.model)} · ${esc(p.name)}</div>
         <div class="previewMetrics"><div><strong>${n}</strong>Proposed APs</div><div><strong>${signal}</strong>Est. coverage</div></div>
+        ${densityPanel(preview, original)}
         <div class="roomCheck">
         ${
           hasRooms

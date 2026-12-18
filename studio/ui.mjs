@@ -389,7 +389,7 @@ function assumptions(p, s, cableOnly = false) {
                 ['clearance', 'Wall clearance', 'ft'],
                 ['rackClearance', 'Rack clearance', 'ft'],
               ]) +
-              `<p class="muted">Minimum spacing ${ft(c.spacing * 0.65)}. Barriers can allow closer APs.</p>`,
+              `<p class="muted">Open areas use a minimum of ${ft(c.spacing * 0.65)}. Walls and racks can require closer APs. Balanced tries to spread these pairs out.</p>`,
           ) +
             sect(
               '5 GHz link budget',

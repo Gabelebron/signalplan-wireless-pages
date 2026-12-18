@@ -37,6 +37,10 @@ Open **Design & AI** for the facility type, primary devices, AP model, mounting 
 
 An optional checkbox reuses preferences for the current account in this browser. Floor instructions always stay with the project and its JSON export. Teammates can see them. Keep credentials out. Review the wireless engineering prompt in the same dialog. The prompt guides OpenAI to identify floor features, priority areas, mounting restrictions and uncertainties. It treats printed notes as evidence. Site instructions steer AI review. Use **Drawing** to mark hard restrictions or priority areas yourself.
 
+**Balanced** is the default for all new AP previews, including AI-assisted imports. The planner first produces a **Standard** layout. It then considers removing up to about 15% of those APs, starting with closely spaced units. It tests nearby positions in the same open area for the remaining close pairs. It preserves pinned APs, checks cable reach and requires every sample at the signal target to stay covered. The dual goal also protects each sample that had two APs at target. In single-coverage mode the allowed drop in two-AP coverage is at most seven percentage points or 10% of its previous value, whichever is smaller. These are design preferences for the simulation. A survey is still needed to verify coverage and roaming.
+
+When the two proposals differ, use **AP density** in the preview to switch between them and compare the closest pair and two-AP coverage. Changing density does not contact OpenAI. Only applying a proposal changes the saved AP list.
+
 Previewing a layout uses a local calculation. Aisle or zone priority changes the score for qualifying samples. The dual goal rewards a second AP at the target and reports the fraction reached by at least two. The overall coverage denominator stays the same. Priority coverage is reported separately. Physical channel and fixed-link ceilings always apply, including when a site limits channels further.
 
 ## Reading dimensions and features
