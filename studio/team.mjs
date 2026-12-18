@@ -59,6 +59,8 @@ export function setHosted(v) {
   hosted = v === true
 }
 export async function hostedRead(data, signal) {
+  if (location.hostname !== 'gabelebron.github.io')
+    throw Error('Use the official planner to contact the hosted service.')
   const url = 'https://us-central1-' + firebaseConfig.projectId + '.cloudfunctions.net/signalplanRead'
   const res = await fetch(url, {
     method: 'POST',

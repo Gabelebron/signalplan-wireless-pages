@@ -1,14 +1,20 @@
 # SignalPlan
 
-[Open the planner](https://gabelebron.github.io/signalplan-wireless-pages/) · [Original public workspace](https://gabelebron.github.io/signalplan-wireless-pages/shared.html)
+[Open the team planner](https://gabelebron.github.io/signalplan-wireless-pages/)
 
-SignalPlan opens your last draft or shared floor. A new browser opens the active floor from the original workspace. **Projects** lists shared originals above drafts on this device. Each first edit to an original creates an independent draft in the browser's IndexedDB. Export an editable project before changing devices or clearing site data. **Exported files contain floor details.**
+## Team workspace
+
+Use an approved planner email and password. A short username expands to the company email domain. Every signed-in teammate sees the same project list. Firebase Authentication handles credentials, and Realtime Database rules restrict the project paths to specific account IDs. The GitHub Pages site and its code remain public. The Firebase client configuration identifies the application and grants no data access by itself.
+
+**Projects** shows the live catalog. Uploading a drawing, importing a JSON file or changing a plan writes to that catalog. A project link opens the same project for another approved user. The initial save includes the drawing. Further edits save settings, notes, APs and drawing features. A revision check blocks stale edits and offers reload, recovery export or a new shared project. Wait for **Shared · Saved** before closing a tab.
+
+The planner creates no browser drafts. Existing files from earlier releases are preserved. The administrator can import unmatched previous browser projects into the team using **Projects**. The legacy database state is a read-only recovery source for the same team. Team assignments are based on Firebase account IDs. When changing access, update only the signalplan rules with the approved IDs using the template in `scripts/rules.mjs`. Avoid granting read or write access at a parent path.
 
 Distances, settings, CSV schedules and printed reports use feet. Areas use square feet. Scale calibration also accepts metric references. Existing editable files keep their original units internally so older calibrations and planning assumptions still work.
 
 ## First floor
 
-1. Use **Import plan** or drop a PDF, PNG, JPG or WebP into the window. Select a sheet if needed. Importing creates a new draft.
+1. Use **Import plan** or drop a PDF, PNG, JPG or WebP into the window. Select a sheet if needed. Importing creates a shared project. Use **Import with AI** to edit preferences before selecting a file.
 2. Check the suggested boundary. The importer looks for explicit length labels and matching dimension lines in the rendered plan. It can isolate a captioned floor plan from elevations across a clear divider. Click a numbered dimension to inspect its endpoints. When a printed scale is available, check the original print size before accepting it.
 3. If scale is missing, enter the width of the outlined area or click two points along a known dimension. For a rectangular room with a printed area, choose square feet or square metres, click opposite corners, and enter its area. Without two points, an area applies to the entire outlined polygon. Cross-check a second long dimension.
 4. Review orange suggestions. Click one to reject or restore it. The detector looks for long orthogonal strokes and repeated parallel rack outlines. It can miss oblique, broken, shaded or irregular structures and mistake text or title blocks for walls. Material and contents must be checked manually. Add missing segments and racks from the toolbar. Excluded regions can optionally retain signal samples.
@@ -16,19 +22,40 @@ Distances, settings, CSV schedules and printed reports use feet. Areas use squar
 6. Choose the Aruba model and set client power, AP height, target, loss reserve, spacing and clearances. Enter net antenna gain for AP-634. Use **Auto-place APs** to review a proposal. Applying it replaces unpinned APs and their routes. Hand-placed and dragged APs are pinned. Click the pin control to release them.
 7. Click a clear point in Coverage to inspect its strongest signals. Review gap samples, second-AP reach, placement warnings and long runs. Export the cable schedule, print a report or save the editable JSON.
 
-Use **Projects** to switch floors, refresh the shared list or start a fresh sample. The planner reads shared data when opening a shared floor or loading the original project list. It preserves the calibrated drawing, model, AP positions, boundary, wall losses, exclusions and spacing where present. New radio and cable assumptions start at the studio defaults. The planner never writes to that workspace. The address for an open original includes its project name. Local drafts stay on this device and have no shared link. The original app and its sharing, recovery and multi-building features remain in `shared.html`. Anyone with access to that public workspace can read and change its data.
+## Design and AI
+
+Open **Design & AI** for the facility type, primary devices, AP model, mounting height, minimum signal, maximum channel, rack load, coverage priority and secondary coverage goal. Changing facility or device populates editable starting estimates. Verify the actual radio and client settings. Rack load affects new rows. Existing rack rows keep their assigned losses unless you explicitly apply the new setting to all of them.
+
+An optional checkbox reuses preferences for the current account in this browser. Floor instructions always stay with the project and its JSON export. Teammates can see them. Keep credentials out. Review the wireless engineering prompt in the same dialog. The prompt guides OpenAI to identify floor features, priority areas, mounting restrictions and uncertainties. It treats printed notes as evidence. Site instructions steer AI review. Use **Drawing** to mark hard restrictions or priority areas yourself.
+
+Previewing a layout uses a local calculation. Aisle or zone priority changes the score for qualifying samples. The dual goal rewards a second AP at the target and reports the fraction reached by at least two. The overall coverage denominator stays the same. Priority coverage is reported separately. Physical channel and fixed-link ceilings always apply, including when a site limits channels further.
 
 ## Reading dimensions and features
 
-The local reader works with PDF text and pixels. It looks for labeled horizontal and vertical spans with extension marks at both ends. Longer spans take precedence over small rack details. Automatic scaling requires independent PDF spans with at most 2.5% spread, no conflicting readings and no warning about the sheet scale. OCR, AI, single references and drawings marked NTS require review. The percentage compares the readings to each other. It does not guarantee accuracy. Use a verified field distance when in doubt. Older projects still have their original image. Reimport the source PDF as a new draft to use its text layer.
+The local reader works with PDF text and pixels. It looks for labeled horizontal and vertical spans with extension marks at both ends. Longer spans take precedence over small rack details. Automatic scaling requires independent PDF spans with at most 2.5% spread, no conflicting readings and no warning about the sheet scale. OCR, AI, single references and drawings marked NTS require review. The percentage compares the readings to each other. It does not guarantee accuracy. Use a verified field distance when in doubt. Older projects retain their image. Import the source PDF as a new shared project to use its text layer.
 
 Images and scanned sheets without usable labels can run local OCR. This downloads the bundled recognition engine on demand. No API key is required. Local detection checks colored rack rails and estimated exterior walls. Materials, losses, mounting heights and equipment room locations require review.
 
-### Optional OpenAI helper
+### Connect OpenAI once for the team
 
-Download [the helper](./signalplan-ai.zip), extract the files and start the Windows launcher, or run `node scripts/signalplan-ai.mjs` in a terminal with Node.js 22 or newer. Supply the API key in the helper terminal or use the existing OPENAI_API_KEY environment variable. In **Drawing** or **Scale & dimensions**, choose **Analyze with OpenAI** and enter the eight-digit pairing code. Close the helper after use. It binds to the local computer only and checks the requesting origin and session. The browser may ask for local network access.
+Use a dedicated OpenAI project key and monitor its usage. The administrator chooses one of the following setups. Teammates use their ordinary planner login.
 
-Only **Analyze this plan** submits an image. This sends the displayed floor image, including visible annotations, via the local helper to the OpenAI Responses API using GPT-5.4 mini with storage disabled for the response. API fees and the account's data policies apply. Obtain permission to share the drawing first. The planner checks the returned geometry and shows suggestions. It calculates AP placement and cable reach locally from accepted inputs. Use the actual MDF or IDF if it isn't labeled. The original PDF, API key and private floor plans do not belong in this repository.
+**Always-on Firebase service** — Run the [Windows setup package](./signalplan-cloud.zip) after extracting all files. Requires Node.js 22 or 24, an administrator login for the existing Firebase project and permission to deploy billable cloud services. It installs the declared backend dependencies, prompts through Firebase CLI for the secret and deploys the signalplan codebase only. It leaves the other apps and database rules alone. When finished, use **Team → Always-on AI service → Check and enable cloud AI**. The readiness check does not analyze a plan. Initial setup and usage may incur Firebase, Google Cloud and OpenAI charges.
+
+Equivalent commands from the repository root are shown below. Sign in with the correct Firebase project administrator. Keep deployment logs private.
+
+```shell
+npm ci --prefix backend --ignore-scripts
+npx firebase-tools@16.0.1 login
+npx firebase-tools@16.0.1 functions:secrets:set SIGNALPLAN_OPENAI_API_KEY --project avantor-site-budget-planner
+npx firebase-tools@16.0.1 deploy --only functions:signalplan --project avantor-site-budget-planner
+```
+
+The function requires Firebase authentication and a successful rules check. It reserves a request before calling OpenAI and caps total team requests at 30 per UTC day. To disable hosted requests at the server, disable the function or revoke the OpenAI key. The in-app toggle controls the client route.
+
+**Windows host** — Extract the [team helper](./signalplan-ai.zip), open **Start SignalPlan AI.cmd** and supply the key in that window only. Node.js 22 or later is required. Save it encrypted for the current Windows user if desired. The helper also accepts OPENAI_API_KEY. Choose **Team → Team AI connection** in the administrator tab, enter the eight-digit code, then keep the tab and helper open. Allow a local connection if prompted. The helper listens on 127.0.0.1 and checks the origin and session. A signed-in teammate requests analysis by project ID and revision. The host reads that shared revision and returns the result through an authenticated queue. A helper launch allows up to 30 analyses. Use **Forget saved key.cmd** to clear the saved credential and close the helper to clear the active session.
+
+Selecting **Analyze this plan** or choosing a floor via **Import with AI** sends the rendered image, visible labels, design settings and site notes to the OpenAI Responses API. GPT-6.3 Astra receives original detail, a fixed master prompt and a strict structured output schema with response storage disabled. Only analyze approved drawings. The account's data policies apply. Inspect the suggested marks and site checks, confirm scale and verify real cable paths. Neither the API key nor a password belongs in the public repository, project, drawing or site notes.
 
 See the OpenAI [vision guide](https://developers.openai.com/api/docs/guides/images-vision), [structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs) and [API key safety](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety).
 
@@ -38,7 +65,7 @@ See the OpenAI [vision guide](https://developers.openai.com/api/docs/guides/imag
 - The 5.2 GHz estimate uses the lower of AP conducted power and client EIRP, plus the AP peak or entered gain, minus the reserve, 46.77 dB at one metre, 10 n log10 of 3D distance in metres (minimum 1 m) and crossed obstacles. Radio inputs and attenuation values are provisional engineering assumptions. Each intersected rack box adds its loss once. Treat double lines as one physical wall.
 - The primary and secondary percentages are shares of a grid with a maximum of 90 samples along the longer axis. A qualifying signal meets the configured target. Rack footprints and fully excluded regions are outside the denominator. Inspect small rooms manually. The displayed heat layer interpolates the grid.
 - The candidate search uses a regular grid plus aisle centers. It rejects invalid mounting sites and runs outside copper limits when closets exist. A greedy search rewards new signal coverage, headroom, aisle locations and shorter runs, then removes redundant mounts. Nominal spacing caps the placement radius at 87% of the chosen spacing. Minimum separation is 65% of spacing adjusted for intervening loss, capped at 16 dB of adjustment. These are heuristics. The search stops at 160 APs or when candidates are exhausted. Existing pinned APs stay in place even if flagged.
-- Unassigned runs use the nearest marked room by horizontal plus vertical map distance. For equal-length bends the planner favors fewer crossings. No wall penetration, firestop, bend radius or pathway clearance is guaranteed. A traced polyline uses the sum of its segment lengths. The link includes vertical travel and service loops. The channel also includes patch cords. The displayed limits of 295.3 ft fixed and 328.1 ft total are rounded. The checks use the exact 90 m and 100 m limits. Less than 16.4 ft (5 m) remaining is amber. CSV coordinates are relative to the upper left of the coverage bounds.
+- Unassigned runs use the nearest marked room by horizontal plus vertical map distance. For equal-length bends the planner favors fewer crossings. No wall penetration, firestop, bend radius or pathway clearance is guaranteed. A traced polyline uses the sum of its segment lengths. The link includes vertical travel and service loops. The channel also includes patch cords. The displayed limits of 295.3 ft fixed and 328.1 ft total are rounded. The checks use exact metric limits internally and apply any shorter site channel limit. Less than 16.4 ft (5 m) remaining is amber. CSV coordinates are relative to the upper left of the coverage bounds.
 - The planner does not simulate antenna patterns, spectral interference, channels, throughput, capacity, roaming, stock variation or regulatory compliance. Validate mounting, environmental ratings, device support, power and cable paths with the site team. Survey with representative clients and loaded racks, then certify installed cabling.
 
 ## Reference material
@@ -55,9 +82,9 @@ Serve the repository through HTTP or HTTPS. No build step is necessary. Use a re
 
 ```sh
 python -m http.server 8295 --bind 127.0.0.1
-node --test tests/planning.test.mjs tests/importer.test.mjs
+node --test tests/*.test.mjs
 ```
 
-The application code lives in `studio/`. The original published bundle is unchanged. The studio import map redirects PDF.js's Vite preload helper to a local callback so importing a PDF does not start the shared app. Keep the PDF module path, preload mapping, and worker version together if updating the older bundle. The legacy page uses its original GitHub Pages base path.
+The application code lives in `studio/`. The original published bundle is unchanged. The studio import map redirects PDF.js's Vite preload helper to a local callback so importing a PDF does not start the shared app. Keep the PDF module path, preload mapping, and worker version together if updating the older bundle. Old shared.html links redirect to the team sign-in page.
 
-Inter and Lucide are served locally under the licenses included in `studio/`. Tesseract and the English OCR data are served from `studio/ocr/`. See the notices there. When editing the local helper, refresh `signalplan-ai.zip` from the three files in `scripts/`.
+Inter and Lucide are served locally under the licenses included in `studio/`. Tesseract and the English OCR data are served from `studio/ocr/`. See the notices there. Firebase SDK 12.19.0 is bundled locally from `scripts/firebase-sdk.mjs` using esbuild. Use `scripts/package-helper.ps1 -Destination <empty folder>` to rebuild the helper ZIP. Refresh the hosted setup ZIP from `firebase.json`, `scripts/Set up hosted AI.cmd`, and the four files in `backend/` without deployment logs, environment files or node_modules.

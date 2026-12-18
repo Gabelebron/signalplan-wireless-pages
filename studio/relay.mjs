@@ -1,6 +1,9 @@
-import { sdk, admin, account, path, watch, value } from './team.mjs'
+import { sdk, admin, account, db, path, watch, value } from './team.mjs'
 import { sharedRead } from './projects.mjs'
 import { brief } from './preferences.mjs'
+let offset = 0,
+  stopOffset
+const serverTime = () => Date.now() + offset
 let host,
   local,
   stopJobs,
@@ -8,10 +11,14 @@ let host,
   timer,
   cancelPending,
   unsubscribe
-export const online = () => !!host && Math.abs(Date.now() - host.updated) < 120000
+export const online = () => !!host && Math.abs(serverTime() - host.updated) < 120000
 export const hosting = () => !!local
 export function observeHost() {
   unsubscribe?.()
+  stopOffset?.()
+  stopOffset = sdk.onValue(sdk.ref(db, '.info/serverTimeOffset'), (s) => {
+    offset = Number(s.val()) || 0
+  })
   unsubscribe = watch(
     'host',
     (h) => {
@@ -57,7 +64,7 @@ export async function startHost(read) {
     running = true
     const node = path('queue/' + id)
     try {
-      if (Math.abs(Date.now() - job.created) > 210000) {
+      if (Math.abs(serverTime() - job.created) > 210000) {
         await sdk.remove(node)
         return
       }

@@ -716,7 +716,7 @@ async function teamPanel() {
       row('Service', msg) +
       btn('ai', 'Sparkles', 'Team AI connection', 'wide') +
       (admin
-        ? '<details><summary>Always-on AI service</summary><p>Enable only after deploying signalplanRead with the OpenAI key stored in Google Secret Manager. Everyone uses the same secured function. The Windows helper works while your host is online.</p>' +
+        ? '<details><summary>Always-on AI service</summary><p>Keep AI available when your computer is off. <a href="./signalplan-cloud.zip" download>Download Windows setup</a>, extract all files and run <b>Set up hosted AI.cmd</b> as the Firebase project administrator. Enter your OpenAI key at the Firebase secret prompt. Hosting and API charges may apply.</p><p>After setup, check the service below. This check does not submit a drawing.</p>' +
           btn(
             'toggleCloud',
             'Server',
@@ -731,6 +731,7 @@ async function teamPanel() {
 }
 async function analyzePlan(ai) {
   if (!p.image || activeScan) return
+  if (ai && !paired()) return aiDialog('The team connection changed. Reconnect and try again.')
   if (ai && !(await flushed())) return
   const start = p,
     controller = new AbortController()
@@ -884,6 +885,7 @@ async function action(cmd) {
           )
         }
       }
+      if (!hosted && hosting()) await disconnect()
       await sdk.set(path('hosted'), !hosted)
       return teamPanel()
     }
