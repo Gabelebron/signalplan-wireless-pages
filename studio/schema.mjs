@@ -1,3 +1,4 @@
+import { validHeight, validChoice, readingKeys } from './heights.mjs'
 import { validId } from './maps.mjs'
 import { materials, models, validOutline, distance } from './engine.mjs'
 import { checkDesign, notesOK } from './preferences.mjs'
@@ -46,7 +47,21 @@ export function validate(p) {
   const list = (l, n, test) => assert(Array.isArray(l) && l.length <= n && l.every(test))
   list(p.outline, 1000, point)
   assert(validOutline(p.outline))
-  list(p.racks, 500, (q) => rect(q) && barrier(q))
+  const rack = (q) =>
+    rect(q) &&
+    barrier(q) &&
+    (q.rackHeight === undefined || validChoice(q.rackHeight, true)) &&
+    (q.readHeight === undefined || validHeight(q.readHeight, true))
+  if (p.heightEvidence !== undefined) {
+    const h = p.heightEvidence
+    assert(
+      h &&
+        typeof h === 'object' &&
+        !Array.isArray(h) &&
+        Object.entries(h).every(([k, v]) => readingKeys.includes(k) && validHeight(v, k === 'rack')),
+    )
+  }
+  list(p.racks, 500, rack)
   list(p.omit, 300, rect)
   if (p.zones !== undefined) list(p.zones, 150, rect)
   if (p.projectId !== undefined) assert(validId(p.projectId))
@@ -108,7 +123,7 @@ export function validate(p) {
     if (p.suggestions.zones) list(p.suggestions.zones, 16, rect)
     if (p.suggestions.omit) list(p.suggestions.omit, 16, rect)
     list(p.suggestions.walls, 80, (q) => point(q.a) && point(q.b) && barrier(q))
-    list(p.suggestions.racks, 60, (q) => rect(q) && barrier(q))
+    list(p.suggestions.racks, 60, rack)
     if (p.suggestions.rooms) list(p.suggestions.rooms, 15, (r) => point(r) && ['MDF', 'IDF'].includes(r.kind))
     if (p.suggestions.outline) list(p.suggestions.outline, 60, point)
     if (p.suggestions.boundary) {

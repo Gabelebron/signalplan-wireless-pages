@@ -1,3 +1,4 @@
+import { heightForm, readHeights } from './height-ui.mjs'
 import { select, esc, note, btn, num, icon } from './ui.mjs'
 import {
   choices,
@@ -76,11 +77,12 @@ export function designForm(p) {
   <p>${paired() ? 'Team AI · GPT-6.3 Astra' : 'Local calculations ready · AI optional'}</p></div>
   ${btn('designConnection', paired() ? 'Settings2' : 'Plus', paired() ? 'Connection' : 'Connect AI', 'link')}</div>
   <div class="designHead"><h3>Design preferences</h3>${saved ? btn('loadDesign', 'RotateCcw', 'Use my defaults', 'link') : ''}</div>
-  <div class="designGrid">${['facility', 'primaryDevice', 'model', 'height', 'target', 'channelLimit', 'rackLoad', 'priority', 'redundancy'].map(field).join('')}</div>
+  <div class="designGrid">${['facility', 'primaryDevice', 'model', 'target', 'channelLimit', 'rackLoad', 'priority', 'redundancy'].map(field).join('')}</div>
   <div id="gainField" class="antennaChoice">${field('gain')}<small>AP-634 uses an external antenna. The default AP-ANT-311 estimate is 6 dBi peak less 1 dB internal loss. Leave blank for 5 dBi or enter the installed net gain. AP-635 uses integrated antennas.</small></div>
   <small class="designHint" id="profileHint" role="status">Changing facility or device fills in editable starting values. The fixed cable limit stays at 295.3 ft.</small>
-  <details id="advancedDesign"><summary>Client, spacing and cable assumptions</summary>
-  <div class="designGrid small">${['client', 'device', 'spacing', 'rise'].map(field).join('')}</div>
+  ${heightForm(p)}
+  <details id="advancedDesign"><summary>Client and spacing assumptions</summary>
+  <div class="designGrid small">${['client', 'device', 'spacing'].map(field).join('')}</div>
   <p>Verify client settings and vertical cable travel on site. Use planning settings to adjust radio power and clearances.</p></details>
   ${p.racks.length ? `<label class="tick" id="allRacks"><input id="updateRacks" type="checkbox">Apply this load to all ${p.racks.length} existing rack rows</label>` : ''}
   <div class="designHead"><label for="siteNotes">Additional instructions</label><small id="noteCount">${notes.length} / 1400</small></div>
@@ -115,7 +117,7 @@ export function designChanged(k) {
     const selected = profiles[input(k).value]
     setValues(selected)
     $('profileHint').textContent =
-      'Updated device, mounting height, priority, rack load, spacing and vertical travel. Check these starting values for your site.'
+      'Updated device, priority, rack contents and spacing. Check AP heights below.'
   }
   if (k === 'facility' || k === 'primaryDevice') {
     const [client, device] = clientAssumptions[input('primaryDevice').value]
@@ -132,9 +134,6 @@ export function designChanged(k) {
   if (k === 'priority' && input(k).value === 'zones')
     $('profileHint').textContent =
       'Use Drawing → Mark priority area, or describe the area below for AI review.'
-  if (k === 'height' && Number(input(k).value) > Number(input('rise').value))
-    $('profileHint').textContent =
-      'Mount height exceeds the assumed vertical cable travel. Check rise and drop below.'
   if (k === 'rackLoad' && $('updateRacks'))
     $('profileHint').textContent =
       'New and suggested racks use this loss. Check the box below to update existing rows as well.'
@@ -143,14 +142,16 @@ export function designChanged(k) {
     notesOK($('siteNotes').value) ? '' : 'Remove API keys before saving or sending these notes.',
   )
 }
-export function designHelper(id, arg) {
+export function designHelper(id, arg, plan) {
   if (id === 'phrase') {
     const f = $('siteNotes'),
       s = samples[arg]
     if (!f.value.includes(s)) f.value = (f.value.trim() + ' ' + s).trim().slice(0, 1400)
     f.focus()
   } else if (id === 'loadDesign') {
-    setValues(savedPreferences(limits), true)
+    const saved = savedPreferences(limits)
+    setValues(saved, true)
+    $('heightEditor').outerHTML = heightForm({ ...plan, cfg: saved })
     $('profileHint').textContent = 'Your saved preferences are ready. This floor keeps its own notes.'
   } else if (id === 'forgetDesign') {
     rememberPreferences(null)
@@ -164,7 +165,7 @@ export function readDesign(p) {
   const cfg = preferences(p.cfg)
   for (const k of designKeys) {
     const el = input(k)
-    if (el.disabled) continue
+    if (k === 'height' || k === 'rise' || el.disabled) continue
     if (!el.checkValidity()) {
       if (el.closest('details')) el.closest('details').open = true
       el.reportValidity()
@@ -182,12 +183,15 @@ export function readDesign(p) {
       if (v !== base) cfg[k] = clamp(feetFields.includes(k) ? fromFeet(v) : v, ...limits[k])
     }
   }
-  if (!$('siteNotes').reportValidity()) return
+  const heights = readHeights($('heightEditor'))
+  if (!heights || !$('siteNotes').reportValidity()) return
+  cfg.heights = heights
   const notes = $('siteNotes').value.trim(),
     update = $('updateRacks')?.checked
   if ($('saveDefaults').checked) rememberPreferences(cfg)
   const changed =
     update ||
+    JSON.stringify(cfg.heights) !== JSON.stringify(p.cfg.heights) ||
     cfg.byArea !== preferences(p.cfg).byArea ||
     notes !== (p.instructions || '') ||
     designKeys.some((k) => cfg[k] !== preferences(p.cfg)[k])
@@ -196,7 +200,7 @@ export function readDesign(p) {
 export function connectionPanel(p, warning = '') {
   const status = warning ? note(esc(warning), 'warn') : ''
   const local = `<p>Pair once to make your computer the team’s AI host. Leave this tab and the helper open. Only signed-in teammates can request analysis.</p>
-    <ol><li><a href="./signalplan-ai.zip?v=17" download>Download the Windows helper</a> and extract the files.</li>
+    <ol><li><a href="./signalplan-ai.zip?v=21" download>Download the Windows helper</a> and extract the files.</li>
     <li>Run <b>Start SignalPlan AI.cmd</b> with Node.js 22 or later. Enter the key only in that window. You can save it encrypted for your Windows account.</li>
     <li>Enter its eight digits here. Allow the local connection if prompted.</li></ol>
     <label class="field">Pairing code<input id="pairCode" type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="00000000"></label>

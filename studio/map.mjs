@@ -1,3 +1,4 @@
+import { rackTop } from './heights.mjs'
 import { bounds, clamp, rectPoints, edges, equipment, areaColors, areaNames } from './engine.mjs'
 import { drawing } from './sample.mjs'
 import { ft } from './units.mjs'
@@ -98,6 +99,7 @@ export function svgContents(p, state, unit, paper = false) {
     const count = Math.max(1, Math.min(28, Math.round((Math.max(r.w, r.h) / Math.min(r.w, r.h)) * 3)))
     const rows = r.h > r.w
     return `<g ${proposal ? candidate('racks', i) : target('racks', i)} stroke="${color}" stroke-width="${unit * (active('racks', i) ? 2.6 : 1)}" ${proposal ? 'stroke-dasharray="6 3"' : ''}>
+      <title>Rack ${i + 1} · ${rackTop(p, r) ? ft(rackTop(p, r)) + ' high' : 'Height unknown'} · ${r.loss} dB</title>
       <rect ${rect(r)} fill="${proposal ? '#f8c151' : p.demo ? '#d8e6eb' : '#8fb9d6'}" fill-opacity="${p.demo ? 0.87 : 0.4}"/>
       <path stroke-width="${0.7 * scaled}" opacity=".9" d="${rows ? `M${r.x + r.w / 2} ${r.y}v${r.h}` : `M${r.x} ${r.y + r.h / 2}h${r.w}`}
         ${Array.from({ length: count - 1 }, (_, n) => (rows ? `M${r.x} ${r.y + (r.h * (n + 1)) / count}h${r.w}` : `M${r.x + (r.w * (n + 1)) / count} ${r.y}v${r.h}`)).join(' ')}"/>

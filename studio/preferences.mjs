@@ -1,3 +1,4 @@
+import { validHeights } from './heights.mjs'
 import { account } from './team.mjs'
 import { models, materials, defaults, useArea, effectiveGain } from './engine.mjs'
 import { inFeet, fromFeet } from './units.mjs'
@@ -95,12 +96,14 @@ export const feetFields = ['height', 'spacing', 'rise', 'device', 'channelLimit'
 export const preferences = (c) => ({
   ...Object.fromEntries(designKeys.map((k) => [k, c[k] ?? fallback[k] ?? defaults[k] ?? null])),
   byArea: useArea(c),
+  ...(c.heights ? { heights: { ...c.heights } } : {}),
 })
 export const rackStyle = (cfg) => {
   const material = cfg.rackLoad ?? fallback.rackLoad
   return { material, loss: materials[material] }
 }
 export function checkDesign(c) {
+  if (c.heights !== undefined && !validHeights(c.heights)) return false
   for (const [key, items] of Object.entries(choices)) {
     if (c[key] !== undefined && (typeof c[key] !== 'string' || !Object.hasOwn(items, c[key]))) return false
   }
@@ -116,6 +119,16 @@ export function brief(p) {
   const data = {}
   for (const [key, items] of Object.entries(choices)) data[key] = items[c[key]]
   for (const key of feetFields) data[key + 'Ft'] = inFeet(c[key], 2)
+  if (c.heights) {
+    delete data.heightFt
+    delete data.riseFt
+    for (const [k, name] of [
+      ['warehouse', 'warehouseMountFt'],
+      ['office', 'officeMountFt'],
+      ['rack', 'rackTopFt'],
+    ])
+      if (Number.isFinite(c.heights[k])) data[name] = inFeet(c.heights[k])
+  }
   return {
     ...data,
     targetDbm: c.target,

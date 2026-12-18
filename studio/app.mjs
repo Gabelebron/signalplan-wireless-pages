@@ -15,7 +15,6 @@ import {
   survey,
   radio,
   allowed,
-  obstruction,
 } from './engine.mjs'
 import { openPdf, mapFile, validate, scan, limits } from './imports.mjs'
 import { sample } from './sample.mjs'
@@ -40,7 +39,17 @@ import {
 import { inFeet, fromFeet } from './units.mjs'
 import { scaleEvidence, parseLength, mergeReferences } from './dimensions.mjs'
 import { omitDimensionLines, recheckDrawing } from './sheet.mjs'
-import { paired, connect, disconnect, readAI, readLocal, recoverAnalysis } from './analysis.mjs'
+import { heightForm, readHeights, refreshHeights } from './height-ui.mjs'
+import { heightSettings } from './heights.mjs'
+import {
+  applyHeightReadings,
+  paired,
+  connect,
+  disconnect,
+  readAI,
+  readLocal,
+  recoverAnalysis,
+} from './analysis.mjs'
 import { download, report, csv } from './storage.mjs'
 import {
   account,
@@ -402,6 +411,7 @@ function setTool(id) {
   if (['MDF', 'IDF'].includes(id)) s.view = 'cabling'
   if (id === 'aps') s.view = 'coverage'
   if (id === 'walls' || id === 'racks') {
+    delete s.rackHeight
     s.material = id === 'walls' ? 'Drywall' : rackStyle(p.cfg).material
     s.loss = materials[s.material]
   }
@@ -468,7 +478,7 @@ function addPoint(q) {
     if (inspect && s.view === 'coverage' && s.stats && allowed(p, q)) {
       const rf = radio(p)
       const ranked = p.aps
-        .map((a, i) => ({ i, db: rf.predict(a, q), d: distance(a, q) / p.ppm, loss: obstruction(p, a, q) }))
+        .map((a, i) => ({ i, db: rf.predict(a, q), d: distance(a, q) / p.ppm, loss: rf.loss(a, q) }))
         .sort((a, b) => b.db - a.db)
       s.probe = { q, ranked }
     }
@@ -517,6 +527,7 @@ function addPoint(q) {
     if (t !== 'walls' && Math.min(r.w, r.h) < 1 * frame.unit) return notify('Choose two opposite corners.')
     const mat = { material: s.material, loss: s.loss }
     change(() => {
+      if (t === 'racks' && s.rackHeight) p.cfg.heights = heightSettings(p.cfg)
       p[t].push(
         t === 'walls'
           ? { a, b: q, ...mat }
@@ -524,7 +535,7 @@ function addPoint(q) {
             ? r
             : t === 'omit'
               ? { ...r, mountOnly: s.mountOnly }
-              : { ...r, ...mat },
+              : { ...r, ...mat, ...(s.rackHeight ? { rackHeight: s.rackHeight } : {}) },
       )
       s.pending = []
     })
@@ -578,7 +589,7 @@ function calculateInBackground(plan, signal) {
       }
     }
     try {
-      worker = new Worker(new URL('./placement-worker.mjs?v=19', import.meta.url), { type: 'module' })
+      worker = new Worker(new URL('./placement-worker.mjs?v=21', import.meta.url), { type: 'module' })
       signal.addEventListener('abort', cancel, { once: true })
       worker.onmessage = ({ data }) => finish(data.layout, data.error)
       worker.onerror = (e) => {
@@ -596,7 +607,7 @@ function drawPreview(keep = false) {
   dialog(hasAnalysis(p) ? 'Review layout' : 'Review proposed layout', layoutReview(p, preview, s.stats))
   if (scroll) modal.querySelector('.previewInfo').scrollTop = scroll
 }
-async function autoPlan(extraRooms, view = 'coverage', goal, mode) {
+async function autoPlan(extraRooms, view = 'coverage', goal, mode, heights) {
   const base = p
   const previous = preview?.base === base ? preview : null
   const resume = s.previewFor === base ? s.previewOptions : null
@@ -610,6 +621,8 @@ async function autoPlan(extraRooms, view = 'coverage', goal, mode) {
     setTool('scale')
     return notify('Confirm one printed distance before placing APs.')
   }
+  heights ??= previous?.floor.cfg.heights ?? resume?.heights
+  if (heights) plan.cfg = { ...plan.cfg, heights }
   const pins = previous?.floor.aps.filter((a) => a.locked) ?? resume?.pins
   if (pins) {
     // Keep the original alternative available when changing rooms or goals.
@@ -657,6 +670,12 @@ async function autoPlan(extraRooms, view = 'coverage', goal, mode) {
   }
   if (job.signal.aborted || !modal.open || base !== p || !account || !modal.querySelector('.loader')) return
   if (!proposal) {
+    if (preview?.base === base && heights && heights !== previous?.floor.cfg.heights) {
+      return editHeights(
+        { ...plan, cfg: { ...plan.cfg, heights } },
+        'No eligible mounts at those heights. Check the values or go back to review cable reach.',
+      )
+    }
     if (preview?.base === base && extraRooms.length) {
       preview.error = 'No APs could reach this room. Try another location or check the cable settings.'
       return drawPreview()
@@ -664,6 +683,7 @@ async function autoPlan(extraRooms, view = 'coverage', goal, mode) {
     return dialog(
       'No eligible mounts',
       note('Check scale, clearance, antenna settings and cable reach. Try moving or adding an IDF.', 'warn') +
+        btn('designHeights', 'SlidersHorizontal', 'Check heights', 'primary wide') +
         btn('close', 'ArrowLeft', 'Review plan', 'wide'),
     )
   }
@@ -1055,6 +1075,7 @@ async function createImport(job, name) {
       assignMap(plan, name, label, group)
       if (!file.copy) {
         if (pref) applyDesign(plan, pref, '')
+        plan.cfg.heights = heightSettings(plan.cfg)
         if (!readyForPreview(plan) && !plan.scaleHint?.ratio) {
           job.ocr = new AbortController()
           progress.innerHTML = btn('skipScan', 'ArrowRight', 'Skip label scan', 'link')
@@ -1117,6 +1138,18 @@ let activeScan
 function aiDialog(message = '') {
   dialog('Analyze with OpenAI', connectionPanel(p || emptyDesign, message))
 }
+function editHeights(floor, message = '') {
+  dialog(
+    'Check heights',
+    '<div class="heightDialog">' +
+      (message ? note(message, 'warn') : '') +
+      heightForm(floor) +
+      '<div class="split">' +
+      btn('backHeights', 'ArrowLeft', 'Back') +
+      btn('previewHeights', 'Check', 'Update preview', 'primary') +
+      '</div></div>',
+  )
+}
 function showDesign() {
   if (!p) return
   dialog('Design & AI', designForm(p))
@@ -1139,7 +1172,7 @@ async function teamPanel() {
       row('Service', msg) +
       btn('ai', 'Sparkles', 'Team AI connection', 'wide') +
       (admin
-        ? '<details><summary>Always-on AI service</summary><p>Keep AI available when your computer is off. <a href="./signalplan-cloud.zip?v=17" download>Download Windows setup</a>, extract all files and run <b>Set up hosted AI.cmd</b> as the Firebase project administrator. Enter your OpenAI key at the Firebase secret prompt. Hosting and API charges may apply.</p><p>After setup, check the service below. This check does not submit a drawing.</p>' +
+        ? '<details><summary>Always-on AI service</summary><p>Keep AI available when your computer is off. <a href="./signalplan-cloud.zip?v=21" download>Download Windows setup</a>, extract all files and run <b>Set up hosted AI.cmd</b> as the Firebase project administrator. Enter your OpenAI key at the Firebase secret prompt. Hosting and API charges may apply.</p><p>After setup, check the service below. This check does not submit a drawing.</p>' +
           btn(
             'toggleCloud',
             'Server',
@@ -1229,6 +1262,7 @@ async function analyzePlan(ai) {
     ) {
       if (ai)
         change(() => {
+          applyHeightReadings(p, result)
           p.analyzedAt = Date.now()
         })
       if (readyForPreview(p)) {
@@ -1245,6 +1279,7 @@ async function analyzePlan(ai) {
       reset()
       mergeMeasurements(p, result, !ai)
       if (ai) {
+        applyHeightReadings(p, result)
         p.variableScale = !!result.variableScale
         p.review = result.review || []
         p.analyzedAt = Date.now()
@@ -1295,6 +1330,7 @@ function help() {
   <li><b>Mark your rooms.</b> Choose Add MDF or Add IDF and click the map. Repeat for each room. Use Maps to switch floors or Add map to bring in another drawing. You can leave and return at any time after Shared · Saved.</li>
   <li><b>Analyze a map.</b> Analyze with AI sends this drawing, settings and instructions to OpenAI and can incur charges. A layout opens as soon as measurements are ready. Use Design & AI to run a new analysis if needed.</li>
   <li><b>Check the scale.</b> D1, D2 and similar tags identify measurements. When enough agree, a preview opens automatically after AI analysis. If asked for a distance, select a printed length and check the two endpoints, or click two points and enter the distance in feet.</li>
+  <li><b>Check heights.</b> AI looks for AP, ceiling and rack heights. Choose Edit heights to set the warehouse and office separately. “I don’t know” shows how coverage changes at different heights with the same APs. An estimated warehouse mount can be 3 ft above the tallest rack. Select a rack on the drawing to set its height and contents. Confirm mounting heights and vertical cable travel on site.</li>
   <li><b>Compare layouts.</b> ${layoutNames.balanced} is our default. It aims to use fewer APs. ${layoutNames.standard} may use extra APs to fill more gaps. Mark priority areas to protect them and check the map before applying. Choose a goal of one or two APs at each location. The 2+ APs figure shows the estimated area served by two or more APs at your signal target. Compare layouts reopens these controls without an AI request.</li>
   <li><b>Check the preview.</b> Open AP list to check every mount. Blue means office and purple means warehouse. In Cabling, check the ring for the area and the center for cable status. Change the area or model to correct a guess. Corrections pin that location. Use Drawing to inspect walls and rack rows. Choose Add MDF or Add IDF and click its location on the map. Repeat for additional rooms. The preview recalculates APs and cable runs.</li>
   <li><b>Save the layout.</b> Choose Apply estimate or Apply layout. Coverage shows estimated signal. Cabling lists runs in feet. Click a run to trace tray bends and check allowances. Verify scale, mount heights, coverage and routes on site.</li>
@@ -1303,7 +1339,7 @@ function help() {
   <details><summary>What the measurements mean</summary><p>On drawings without units, several spans in both directions can support a preview assuming millimeters. Verify the units and a known distance first. The spread compares the largest and smallest scale estimates in a matching group. It does not measure real-world accuracy. Printed dimensions can differ from a drawing marked NTS (not to scale). Verify a long reference on site. Selecting a numbered length zooms to its endpoints.</p></details>
   <details><summary>How signal estimates work</summary><p>A 5.2 GHz log-distance model uses the lower of AP transmit power and client EIRP, plus AP gain, minus reserve, 46.77 dB at 3.28 ft, distance loss and barrier losses. Distance includes the height difference. Path loss grows by 10 × n × log₁₀(distance in feet / 3.28084).</p>
   <p>AP-635 and AP-565EX use published 5 GHz peak gains. AP-634 assumes a direct-mounted AP-ANT-311 at 5 dBi net on 5 GHz. Check the installed antenna and adjust net gain in Design &amp; AI if needed. Peak gain in every direction is optimistic. This model has no 3D antenna patterns, stock database, interference or capacity simulation.</p>
-  <p>Walls and racks use editable assumptions. Samples exclude racks and omitted areas. The planner tests a grid against clearance, spacing, signal and reach. It favors new coverage and lower cable lengths. An AP left pinned may violate limits.</p></details>
+  <p>A rack adds its selected loss if the straight signal path crosses below its top. Unknown heights use the full rack loss. Samples exclude racks and omitted areas. The planner tests a grid against clearance, spacing, signal and reach. It favors new coverage and lower cable lengths. An AP left pinned may violate limits.</p></details>
   <details><summary>What the cable checks mean</summary><p>Automatic routes use the nearest marked room by horizontal plus vertical map distance. The two right-angle paths have the same length. The planner prefers an indoor path where available, then fewer obstructions. Trace bends for tray routes. Review crossings and verify both limits on site.</p></details>
   <p class="muted">Scroll to zoom. Drag empty space to pan. Esc cancels a tool. Ctrl+Z undoes edits. Changes save to the shared team project. Wait for Shared · Saved before closing.</p>
   <p class="muted">SignalPlan · Avantor wireless lab</p>`,
@@ -1324,6 +1360,22 @@ async function action(cmd) {
       return aiDialog()
     case 'design':
       return showDesign()
+    case 'designHeights':
+      showDesign()
+      $('height-warehouse')?.focus()
+      return
+    case 'editHeights':
+      if (preview?.base === p) editHeights(preview.floor)
+      return
+    case 'backHeights':
+      if (preview?.base === p) drawPreview()
+      return
+    case 'previewHeights': {
+      if (preview?.base !== p) return
+      const h = readHeights(modal)
+      if (h) return autoPlan(preview.extraRooms, preview.view, undefined, preview.density, h)
+      return
+    }
     case 'analyzeMap':
       if (!p?.image || activeScan || modal.open || switching || managing) return
       if (!s.aiConnected) return aiDialog()
@@ -1339,7 +1391,7 @@ async function action(cmd) {
     case 'loadDesign':
     case 'forgetDesign':
     case 'phrase':
-      return designHelper(id, arg)
+      return designHelper(id, arg, p)
     case 'designConnection':
     case 'previewDesign':
     case 'saveDesign':
@@ -1639,6 +1691,7 @@ async function action(cmd) {
           rooms: preview.extraRooms,
           pins: preview.floor.aps.filter((a) => a.locked),
           goal: preview.floor.cfg.redundancy,
+          heights: preview.floor.cfg.heights,
           density: preview.density,
         }
         if (preview.extraRooms.length) notify('Your room will be included in the next preview.')
@@ -1789,6 +1842,7 @@ modal.addEventListener('cancel', (e) => {
   }
 })
 modal.addEventListener('change', (e) => {
+  if (e.target.closest('#heightEditor')) return refreshHeights(modal, preview?.floor || p, e.target)
   const { apField, apIndex } = e.target.dataset
   if (apField && preview?.base === p) {
     const updated = editProposal(preview, +apIndex, apField, e.target.value)
@@ -1804,6 +1858,8 @@ modal.addEventListener('change', (e) => {
   if (e.target.id.startsWith('pref-')) designChanged(e.target.id.slice(5))
 })
 modal.addEventListener('input', (e) => {
+  if (e.target.closest('#heightEditor') && e.target.tagName === 'INPUT')
+    refreshHeights(modal, preview?.floor || p, e.target)
   if (e.target.id === 'siteNotes') designChanged()
   if (e.target.id === 'teamUrl') e.target.setCustomValidity('')
 })
@@ -1876,6 +1932,29 @@ side.addEventListener('change', (e) => {
       q.room = input.value
       delete q.via
     })
+  if (key === 'extraRise' && p.cfg.heights) {
+    if (!input.reportValidity()) return
+    return change(() => {
+      p.cfg.heights.extra = fromFeet(input.valueAsNumber)
+    }, true)
+  }
+  if (key === 'rowHeight' || key === 'rowHeightUnknown') {
+    if (!input.reportValidity()) return
+    const dest = q || s
+    const edit = () => {
+      if (key === 'rowHeightUnknown') {
+        if (input.checked) dest.rackHeight = 'unknown'
+        else delete dest.rackHeight
+      } else if (input.value === '') delete dest.rackHeight
+      else {
+        dest.rackHeight = fromFeet(input.valueAsNumber)
+        if (q) p.cfg.heights = heightSettings(p.cfg)
+      }
+    }
+    if (q) return change(edit, true)
+    edit()
+    return render(false, true)
+  }
   if (key === 'material' || key === 'loss') {
     const dest = q || s
     if (key === 'loss' && checkInput(key) === null) return

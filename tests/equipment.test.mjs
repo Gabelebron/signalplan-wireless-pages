@@ -126,11 +126,11 @@ test('the area policy and antenna estimate are explicit in preferences and the A
   assert.match(brief(p).model, /Office AP-635/)
   assert.equal(brief(p).externalGainDbi, 5)
   assert.match(designForm(p), /AP-ANT-311/)
-  assert.match(designForm(p), /value="auto" selected/)
+  assert.match(designForm(p), /id="pref-model"[^>]*><option value="auto" selected/)
   p.cfg.model = 'AP-634'
   assert.ok(p.aps.every((a) => equipment(p, a).assumed))
   assert.equal(brief(p).externalGainDbi, 5)
-  assert.doesNotMatch(designForm(p), /value="auto" selected/)
+  assert.doesNotMatch(designForm(p), /id="pref-model"[^>]*><option value="auto" selected/)
   p.cfg.model = 'AP-565EX'
   assert.equal(equipment(p, p.aps[1]).model, 'AP-565EX')
 })

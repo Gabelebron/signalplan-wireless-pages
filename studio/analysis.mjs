@@ -2,6 +2,7 @@ import { brief, rackStyle, notesOK } from './preferences.mjs'
 import { hosted, hostedRead } from './team.mjs'
 import { online, relayRead, startHost, stopHost } from './relay.mjs'
 import { distance, box, inside } from './engine.mjs'
+import { validHeight, readingKeys, heightSettings } from './heights.mjs'
 import { printedRegions, regionSheet, regionLabel } from './regions.mjs'
 import { dimensionBands, numberSheet, bandAt } from './bands.mjs'
 import { usableBoundary, shadedFloor } from './shading.mjs'
@@ -77,6 +78,42 @@ export async function readAI(p, signal, revision) {
   return observations(p, result)
 }
 
+function heightReading(label, rack = false) {
+  const v = parseLength(label)
+  return validHeight(v, rack) ? v : null
+}
+function heightReadings(raw) {
+  const out = {}
+  const conflicts = new Set()
+  for (const item of Array.isArray(raw?.heights) ? raw.heights.slice(0, 10) : []) {
+    const key = item?.type
+    if (!readingKeys.includes(key) || conflicts.has(key)) continue
+    const v = heightReading(item.label, key === 'rack')
+    if (!v) continue
+    if (out[key] && Math.abs(out[key] - v) > 0.01) {
+      delete out[key]
+      conflicts.add(key)
+    } else out[key] = v
+  }
+  return { out, conflicts }
+}
+
+// Only attach a new reading to an existing footprint on a clear one-to-one match.
+function sameRow(r, o) {
+  const w = Math.min(r.x + r.w, o.x + o.w) - Math.max(r.x, o.x)
+  const h = Math.min(r.y + r.h, o.y + o.h) - Math.max(r.y, o.y)
+  return w > 0 && h > 0 && w * h >= 0.75 * Math.max(r.w * r.h, o.w * o.h)
+}
+export function applyHeightReadings(p, result) {
+  p.cfg.heights = heightSettings(p.cfg)
+  p.heightEvidence = result.heightEvidence || {}
+  for (const r of p.racks) {
+    const matches = (result.rackReadings || []).filter((o) => sameRow(r, o))
+    if (matches.length === 1 && p.racks.filter((o) => sameRow(matches[0], o)).length === 1)
+      r.readHeight = matches[0].readHeight
+  }
+}
+
 // Decode untrusted model output into bounded drawing primitives. Plain review notes are escaped at display time.
 export function observations(p, raw) {
   const valid = (n) => Number.isFinite(n) && n >= 0 && n <= 1000
@@ -110,9 +147,19 @@ export function observations(p, raw) {
       continue
     suggestions.walls.push({ a, b, material: 'Drywall', loss: 3 })
   }
-  for (const { a, b } of segments(raw?.racks, 45)) {
+  const { out: heightEvidence, conflicts } = heightReadings(raw)
+  const rackReadings = []
+  for (const item of list(raw?.racks, 45)) {
+    const [segment] = segments([item], 1)
+    if (!segment) continue
+    const { a, b } = segment
     const r = box(a, b)
     if (Math.min(r.w, r.h) < 2 || r.w * r.h > 0.25 * p.w * p.h) continue
+    const top = heightReading(item.height, true)
+    if (top) {
+      r.readHeight = top
+      rackReadings.push(r)
+    }
     if (
       [...p.racks, ...suggestions.racks].some(
         (o) => distance(r, o) < delta && Math.abs(r.w - o.w) + Math.abs(r.h - o.h) < delta * 2,
@@ -168,8 +215,14 @@ export function observations(p, raw) {
   const review = list(raw?.checks, 8)
     .filter((t) => notesOK(t) && t.trim())
     .map((t) => t.trim().slice(0, 220))
+  if (conflicts.size) {
+    review.unshift('The drawing gives conflicting heights. Check AP and rack heights before applying.')
+    review.length = Math.min(8, review.length)
+  }
   return {
     review,
+    heightEvidence,
+    rackReadings,
     references: mergeReferences(refs, drawingSpans(p, spans, 'AI')),
     variableScale: raw?.variableScale === true,
     suggestions,

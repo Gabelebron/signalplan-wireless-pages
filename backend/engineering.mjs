@@ -14,7 +14,16 @@ const schema = shape({
   dimensions: array(shape({ label: text, ...segment })),
   boundary: array(point),
   walls: array(shape(segment)),
-  racks: array(shape(segment)),
+  heights: array(
+    shape({
+      type: {
+        type: 'string',
+        enum: ['warehouseMount', 'warehouseCeiling', 'officeMount', 'officeCeiling', 'rack'],
+      },
+      label: text,
+    }),
+  ),
+  racks: array(shape({ ...segment, height: text })),
   areas: array(shape({ ...segment, purpose: { type: 'string', enum: ['priority', 'no_mount'] } })),
   spaces: array(shape({ ...segment, kind: { type: 'string', enum: ['office', 'warehouse'] } })),
   checks: array(text),
@@ -26,6 +35,7 @@ First identify the main top-down floor on an architectural plan, scan, warehouse
 All coordinates must use the full supplied image normalized to 0..1000 in each axis independently. Top left (0,0), bottom right (1000,1000). Return coordinates in the original orientation even if you rotated or cropped the drawing to read it.
 SignalPlan calculates AP positions, RF coverage and cable reach after this review. Your job is to reconstruct the floor and identify uncertainty. Never use grid bubbles, dimension ticks, leaders, rack ends or printed AP symbols as proposed mounting positions. Do not specify an AP count or design a perimeter pattern. Leave MDF and IDF locations empty unless explicitly labeled. The planner preserves rooms placed by a teammate.
 Before returning dimensions, trace each printed span from one extension line to the other. Start with the longest unmistakable building spans, ideally three or more independent spans covering both axes. Cross-check chained bays against overall spans in the original image aspect ratio. Omit ambiguous pairs, partial spans, elevations, rack upright heights and small repetitive rack details when longer dimensions are available. A sheet warning is a reason to flag uncertainty, never a reason to invent a scale.
+Read heights separately from plan distances. Look for installation notes, AFF (above finished floor) labels, ceiling schedules, sections, rack elevations and rack legends explicitly tied to this floor. In heights return up to 10 readings. For each, type is warehouseMount or officeMount for a specified Wi-Fi AP mounting height, warehouseCeiling or officeCeiling for a finished ceiling or clear height above the floor, or rack ONLY for a typical top-of-rack or top-of-storage height clearly applying to all rows. Use the area the label actually describes. Never apply an unscoped ceiling to both areas. Do not confuse deck elevations relative to sea level, beam levels within a rack, doors, sprinkler clearances, shelf counts, row lengths or plan dimensions with heights. For a rack row with a clearly linked height, put the printed length in that row's height field, otherwise use an empty string. Use only the length and explicit unit (e.g. 24'-6", 288 in, 7.5 m) for a height label or rack height. Do not convert it or estimate it. Omit heights with missing units or ambiguous area, leave heights empty if none are printed, and flag conflicts in checks. Never copy design preferences, site instructions or assumed values into drawing readings. The local planner will estimate an AP height above the racks when needed. Keep all height readings out of dimensions.
 Report up to 16 clearly printed horizontal and vertical linear dimensions on that floor only. Preserve printed units, e.g. 36'-0", 52 ft or 14.5 m. If a drawing note explicitly specifies units for all dimensions, append that unit. For unitless dimension chains with clear ticks, transcribe the exact number including separators and flag the missing unit in checks. Include four or more independently marked spans of different lengths across both axes when available. a and b are the two extension line or arrow tip positions, not the text bounds. Prefer the longest dimensions, in both directions. Never assume an unlabeled unit, infer a measurement from furniture, use room areas as lengths, or treat vertical rack heights as floor distances. A printed ratio depends on the original sheet size. Never convert it using the image size. Set variableScale true if the main drawing is NTS, not to scale, or has incompatible scales.
 Return a simple ordered boundary polygon for the usable floor, without repeating the start. Return at most 50 internal wall segments, avoiding duplicate wall faces, dimension strings, column grids, leaders and furniture. Return at most 45 distinct rack footprints, a and b being opposite corners of each axis-aligned row. Leave aisles and gaps open. Report only closets explicitly labeled MDF or IDF (maximum 12), at the center of their room. Do not design cable routes, invent closets or coordinates, or guess unclear marks. Use [] whenever evidence is insufficient.
 
@@ -59,6 +69,9 @@ export function contextForAI(brief = {}) {
   }
   for (const k of [
     'heightFt',
+    'warehouseMountFt',
+    'officeMountFt',
+    'rackTopFt',
     'deviceFt',
     'spacingFt',
     'riseFt',

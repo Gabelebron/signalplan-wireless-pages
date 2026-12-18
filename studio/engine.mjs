@@ -1,3 +1,5 @@
+import { mountProfile, rackTop } from './heights.mjs'
+
 // Geometry is expressed in drawing pixels. Only confirmed ppm converts it to metres.
 export const models = {
   'AP-635': { gain: 7, label: 'Indoor · integrated downtilt' },
@@ -102,10 +104,21 @@ export function hits(a, b, r) {
     u = (r.y + r.h - a.y) / dy
   return Math.max(Math.min(l, h), Math.min(t, u), 0) <= Math.min(Math.max(l, h), Math.max(t, u), 1)
 }
-export function obstruction(p, a, b) {
+// Clip the straight AP-to-device ray to the portion at or below the rack.
+// Unknown rows retain the original full loss. Spacing and cable checks still
+// use the entire footprint, even when a radio path clears the top.
+function blocksRack(a, b, r, start, end, top) {
+  if (top == null || start == null || end == null || Math.max(start, end) <= top) return true
+  if (Math.min(start, end) > top) return false
+  const t = (top - start) / (end - start)
+  const cut = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+  return start > top ? hits(cut, b, r) : hits(a, cut, r)
+}
+export function obstruction(p, a, b, start, end) {
   let loss = 0
   for (const wall of p.walls) if (crosses(a, b, wall)) loss += wall.loss
-  for (const rack of p.racks) if (hits(a, b, rack)) loss += rack.loss
+  for (const rack of p.racks)
+    if (hits(a, b, rack) && blocksRack(a, b, rack, start, end, rackTop(p, rack))) loss += rack.loss
   return loss
 }
 export function allowed(p, q) {
@@ -147,12 +160,13 @@ export function checkAll(p) {
 // Keep the physical ceiling even when a site imposes a shorter channel.
 export const channelLimit = (c) =>
   Number.isFinite(c.channelLimit) && c.channelLimit > 0 ? Math.min(100, c.channelLimit) : 100
-export function runLengths(m, c) {
-  const link = m + c.rise + c.slack,
+export function runLengths(m, c, rise = c.rise) {
+  const link = m + rise + c.slack,
     total = link + c.cords
   const remaining = Math.min(90 - link, channelLimit(c) - total)
   return {
     path: m,
+    rise,
     link,
     total,
     remaining,
@@ -182,7 +196,7 @@ function route(p, ap, r, manual) {
   const crossing =
     p.walls.some((w) => points.slice(1).some((b, i) => crosses(points[i], b, w))) ||
     p.racks.some((rack) => points.slice(1).some((b, i) => hits(points[i], b, rack)))
-  return { room: r, direct, points, manual, crossing, ...runLengths(m, p.cfg) }
+  return { room: r, direct, points, manual, crossing, ...runLengths(m, p.cfg, verticalCable(p, ap)) }
 }
 export function cable(p, ap) {
   if (!p.ppm || !p.rooms.length) return null
@@ -268,13 +282,20 @@ function estimateArea(p, q) {
     return { area: 'warehouse', reason: 'Open floor · check area' }
   return { area: 'office', reason: 'Limited area evidence · check' }
 }
-export function equipment(p, q) {
+export function verticalCable(p, ap) {
+  const h = p.cfg.heights
+  return h ? equipment(p, ap).height + h.extra : p.cfg.rise
+}
+export function equipment(p, q, profile = mountProfile(p)) {
   const { area, reason } = q.area ? { area: q.area, reason: 'Area selected manually' } : estimateArea(p, q)
   const model = q.model || (useArea(p.cfg) ? (area === 'warehouse' ? 'AP-634' : 'AP-635') : p.cfg.model)
   return {
     area,
     reason,
     model,
+    height: profile[area].height,
+    heightSource: profile[area].source,
+    heightEstimated: profile[area].estimated,
     gain: effectiveGain(p.cfg, model),
     assumed: model === 'AP-634' && p.cfg.gain == null,
   }
@@ -296,23 +317,29 @@ export function radio(p) {
   const c = p.cfg
   // 5.2 GHz log-distance budget. Reciprocal path, weaker direction, isotropic client.
   const base = Math.min(c.power, c.client) - c.margin - 46.77
-  const vertical = (c.height - c.device) ** 2
+  const mounts = mountProfile(p)
+  const vertical = Math.min(...[mounts.office, mounts.warehouse].map((m) => (m.height - c.device) ** 2))
   const slope = 5 * c.exponent
   // The search radius is an upper bound. Each candidate and survey point
   // still uses its own hardware, including pinned exceptions to a site model.
   const strongest = Math.max(...Object.keys(models).map((model) => effectiveGain(c, model)))
   const radius2 = (10 ** ((base + strongest - c.target) / slope) - vertical) * p.ppm ** 2
-  const gains = new WeakMap()
-  const predict = (a, b) => {
-    let gain = gains.get(a)
-    if (gain === undefined) {
-      gain = equipment(p, a).gain
-      gains.set(a, gain)
+  const hardware = new WeakMap()
+  function settings(a) {
+    let hw = hardware.get(a)
+    if (!hw) {
+      hw = equipment(p, a, mounts)
+      hardware.set(a, hw)
     }
-    const squared = ((a.x - b.x) ** 2 + (a.y - b.y) ** 2) / p.ppm ** 2 + vertical
-    return base + gain - slope * Math.log10(Math.max(1, squared)) - obstruction(p, a, b)
+    return hw
   }
-  return { predict, radius2 }
+  const loss = (a, b) => obstruction(p, a, b, settings(a).height, c.device)
+  const predict = (a, b) => {
+    const { height, gain } = settings(a)
+    const squared = ((a.x - b.x) ** 2 + (a.y - b.y) ** 2) / p.ppm ** 2 + (height - c.device) ** 2
+    return base + gain - slope * Math.log10(Math.max(1, squared)) - obstruction(p, a, b, height, c.device)
+  }
+  return { predict, radius2, loss }
 }
 export function grid(p, res = 76) {
   const frame = bounds(p.outline),

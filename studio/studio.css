@@ -1729,6 +1729,193 @@ dialog:has(.design) .phead {
   background: white;
   z-index: 2;
 }
+dialog:has(.heightDialog) {
+  width: min(585px, calc(100vw - 24px));
+  max-height: 94dvh;
+}
+.heightEditor,
+.heightSummary {
+  border: 1px solid #d6e4f3;
+  background: #f6faff;
+  border-radius: 12px;
+  margin: 12px 0;
+  padding: 14px;
+  font-size: 12px;
+  color: #23486b;
+  line-height: 1.45;
+}
+.heightDialog .heightEditor {
+  margin: 0 0 15px;
+}
+.heightEditor h3,
+.heightHead,
+.heightExtra {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.heightEditor h3 {
+  font-size: 14px;
+  margin: 0;
+  color: #142f4d;
+}
+.heightEditor h3 small {
+  font-weight: 500;
+  font-size: 11px;
+  color: #526680;
+}
+.heightEditor p,
+.heightSummary p {
+  font-size: 11.5px;
+  margin: 5px 0 0;
+  line-height: 1.45;
+  color: #405e79;
+}
+.heightFields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.heightField label,
+.heightExtra {
+  font-weight: 600;
+}
+.heightField label {
+  display: block;
+}
+.heightEditor input,
+.heightEditor select {
+  width: 100%;
+  min-width: 0;
+  margin-top: 4px;
+  font: inherit;
+  min-height: 37px;
+  border-radius: 8px;
+  border: 1px solid #b9cee1;
+  padding: 6px;
+  background: white;
+  color: var(--ink);
+}
+.heightEditor input[hidden] {
+  display: none;
+}
+.heightExtra {
+  margin-top: 10px;
+  border-top: 1px solid #dce5ef;
+  padding-top: 8px;
+}
+.heightExtra input {
+  width: 85px;
+  min-height: 31px;
+  margin: 0;
+}
+.heightSummary {
+  margin: 9px 0;
+  padding: 9px 11px;
+}
+.heightHead b {
+  color: #183a5f;
+}
+.heightHead .link {
+  min-height: 24px;
+  font-size: 12px;
+  padding: 0;
+}
+.heightValues {
+  font-variant-numeric: tabular-nums;
+}
+.heightValues > div {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 7px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.heightValues span {
+  min-width: 70px;
+}
+.heightValues small {
+  font-size: 11px;
+  margin-left: auto;
+  text-align: right;
+  color: #4b637b;
+}
+.heightValues b {
+  color: #183a5f;
+  font-weight: 650;
+}
+.heightSummary .heightWarn,
+.heightEditor .heightWarn {
+  color: #934b06;
+  font-weight: 550;
+}
+.heightScenario {
+  margin: 8px 0 4px;
+  font-size: 11px;
+}
+.heightScenario > div {
+  display: flex;
+  gap: 4px;
+  margin-top: 5px;
+}
+.heightScenario span {
+  flex: 1;
+  display: grid;
+  gap: 2px;
+  text-align: center;
+  padding: 5px 0;
+  border: 1px solid #d7e4f1;
+  background: #fff;
+  border-radius: 7px;
+}
+.heightScenario span.current {
+  border-color: #92b6f5;
+  color: #134da2;
+  background: #e7f0ff;
+}
+.heightScenario strong {
+  font-size: 13px;
+}
+.heightScenario em {
+  font-size: 10px;
+  color: #984512;
+  font-style: normal;
+}
+@media (max-width: 580px) {
+  .heightDialog {
+    margin: 0 -10px;
+  }
+  .heightEditor {
+    padding: 11px;
+  }
+  .heightFields {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .heightField {
+    display: grid;
+    grid-template-columns: minmax(85px, 1fr) minmax(122px, 1.2fr);
+    align-items: center;
+    gap: 3px;
+  }
+  .heightField input {
+    grid-column: 2;
+  }
+  .heightExtra {
+    display: grid;
+    grid-template-columns: 1fr 75px;
+  }
+  .heightExtra input {
+    width: 100%;
+  }
+  .heightSummary {
+    padding: 7px;
+  }
+}
 .designIntro {
   display: flex;
   align-items: center;

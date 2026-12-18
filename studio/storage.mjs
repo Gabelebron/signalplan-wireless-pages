@@ -1,7 +1,8 @@
 import { mapTitle } from './maps.mjs'
 import { apLabel, roomLabel, svgContents } from './map.mjs'
 import { choices, preferences } from './preferences.mjs'
-import { percent, equipment, areaNames, channelLimit } from './engine.mjs'
+import { mountProfile } from './heights.mjs'
+import { percent, equipment, verticalCable, areaNames, channelLimit } from './engine.mjs'
 import { avantorLogo, esc, sizeText } from './ui.mjs'
 import { ft, toFeet } from './units.mjs'
 
@@ -45,6 +46,8 @@ export function schedule(p, s) {
       '5 GHz gain dBi',
       'Antenna',
       'Assignment',
+      'Height source',
+      'Height estimated',
     ],
     ...p.aps.map((a, i) => {
       const w = s.wires[i],
@@ -54,12 +57,12 @@ export function schedule(p, s) {
         hw.model,
         p.ppm ? num((a.x - origin.x) / p.ppm) : '',
         p.ppm ? num((a.y - origin.y) / p.ppm) : '',
-        num(p.cfg.height),
+        num(hw.height),
         w ? roomLabel(w.room) : '',
         w ? (w.manual ? 'Traced' : 'Right angle') : '',
         num(w?.direct),
         num(w?.path),
-        num(p.cfg.rise),
+        num(w?.rise ?? verticalCable(p, a)),
         num(p.cfg.slack),
         num(w?.link),
         num(p.cfg.cords),
@@ -72,6 +75,8 @@ export function schedule(p, s) {
         hw.gain,
         hw.assumed ? 'AP-ANT-311 estimate' : hw.model === 'AP-634' ? 'External (custom)' : 'Integrated',
         a.area || a.model ? 'Manual correction' : hw.reason,
+        hw.heightSource,
+        hw.heightEstimated ? 'Yes' : 'No',
       ]
     }),
   ]
@@ -89,7 +94,8 @@ export function report(p, s) {
     `<svg viewBox="0 0 ${p.w} ${p.h}">${svgContents(p, { ...s, selection: null, tool: 'pan', view, layer: 'all', pending: [], proposals: false, opacity: 1 }, Math.max(p.w, p.h) / 920, true)}</svg>`
   const d = preferences(c)
   const table = schedule(p, s)
-  const columns = [0, 1, 18, 19, 2, 3, 5, 6, 8, 11, 13, 15, 17]
+  const profile = mountProfile(p)
+  const columns = [0, 1, 18, 4, 2, 3, 5, 6, 8, 11, 13, 15, 17]
   const hardware = p.aps.map((a) => equipment(p, a))
   const mix = [...new Set(hardware.map((h) => h.model))]
     .map((id) => hardware.filter((h) => h.model === id).length + ' × ' + id)
@@ -101,13 +107,14 @@ export function report(p, s) {
   <h2>Estimated coverage · 5 GHz</h2>
   <p>${t ? `${percent(t.primary, t.n)} at or above ${c.target} dBm · ${percent(t.secondary, t.n)} reached by 2+ APs · ${t.gaps} gaps in ${t.n} samples` : 'Coverage unavailable. Check the scale, APs, service area and antenna gain.'}</p>
   <p>Red and orange indicate weak samples. Turquoise and blue indicate stronger signal. Rack footprints and fully excluded areas are omitted. Mount-only restrictions retain signal samples.</p>
-  <p>Mount ${ft(c.height)} · Radio ${c.power} dBm · 5 GHz gain by AP as listed below · Client ${c.client} dBm at ${ft(c.device)} · Reserve ${c.margin} dB · Path loss n = ${c.exponent} · ${p.walls.length} walls · ${p.racks.length} racks</p>
+  <p>Warehouse APs ${ft(profile.warehouse.height)} (${profile.warehouse.source}) · Office APs ${ft(profile.office.height)} (${profile.office.source}) · ${profile.racks.known}/${profile.racks.count} rack heights known${profile.racks.top ? ' · Tallest ' + ft(profile.racks.top) : ''}. Verify estimated heights on site.</p>
+  <p>Radio ${c.power} dBm · 5 GHz gain by AP as listed below · Client ${c.client} dBm at ${ft(c.device)} · Reserve ${c.margin} dB · Path loss n = ${c.exponent} · ${p.walls.length} walls · ${p.racks.length} racks</p>
   <p>${esc(choices.facility[d.facility])} · ${esc(choices.primaryDevice[d.primaryDevice])} · ${esc(choices.priority[d.priority])} · ${esc(choices.redundancy[d.redundancy])} · ${p.zones?.length || 0} priority areas</p>
   <p>Blue marks offices and purple marks warehouse areas. Check automatic assignments. ${hardware.some((h) => h.assumed) ? 'AP-634 assumes a direct-mounted AP-ANT-311 with 5 dBi net planning gain.' : ''}</p>
   <p>Planning estimates only. Validate the drawing, materials, power, antenna patterns, interference, capacity and roaming with an on-site survey.</p></article>
   <article><div class="reportTitle">${avantorLogo}<h2>${esc(mapTitle(p))} · Copper routes</h2></div>${map('cabling')}
   <p>Teal runs are within limits. Amber runs have less than 16.4 ft to spare. Red runs exceed a limit. Gray markers have no assigned route. Dashed lines are right-angle estimates. Solid lines follow user waypoints.</p>
-  <p>Plan distance + ${ft(c.rise)} rise and drop + ${ft(c.slack)} loops ≤ 295.3 ft. Add ${ft(c.cords)} patch cords for a channel ≤ ${ft(channelLimit(c))}. Verify pathways and certify installed cable.</p>
+  <p>Plan distance + ${c.heights ? 'AP height + ' + ft(c.heights.extra) + ' extra vertical' : ft(c.rise) + ' rise and drop'} + ${ft(c.slack)} loops ≤ 295.3 ft. Add ${ft(c.cords)} patch cords for a channel ≤ ${ft(channelLimit(c))}. Verify pathways and certify installed cable.</p>
   <p>Coordinates are feet from the upper left of the coverage bounds. Review all routes and crossings.</p></article>
   <div class="reportTitle">${avantorLogo}<h2>${esc(mapTitle(p))} · AP and cable schedule</h2></div><table><thead><tr>${columns.map((i) => '<th>' + table[0][i] + '</th>').join('')}</tr></thead><tbody>${table
     .slice(1)

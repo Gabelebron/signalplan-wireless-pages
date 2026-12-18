@@ -1,3 +1,4 @@
+import { heightSummary, rackField } from './height-ui.mjs'
 import { mapName } from './maps.mjs'
 import { icons } from './icons.mjs'
 import { teamMode } from './team.mjs'
@@ -252,7 +253,7 @@ function apFields(p, a, i) {
   return `<div class="apFields">
     ${control('area', 'Area', areaNames, areaNames[detected.area])}
     ${control('model', 'Model', Object.fromEntries(Object.keys(models).map((id) => [id, id])), assigned.model)}
-    </div><small class="apEvidence">${hw.reason}${a.model ? ' · Model selected manually' : ''}<br>${antenna} · ${hw.gain} dBi</small>`
+    </div><small class="apEvidence">${hw.reason}${a.model ? ' · Model selected manually' : ''}<br>${antenna} · ${hw.gain} dBi · ${ft(hw.height)} high${hw.heightEstimated ? ' (est.)' : ''}</small>`
 }
 export function apInventory(p, s, review = false) {
   if (!p.aps.length)
@@ -395,9 +396,10 @@ function setupPanel(p, s) {
       </div>
       <div class="setupDesign">
         <div><h3>Design</h3>${tabButton('design', 'Edit settings')}</div>
-        <p>${useArea(p.cfg) ? 'By area · 635 / 634' : 'Aruba ' + esc(p.cfg.model)} · ${ft(p.cfg.height)} high · ${p.cfg.target} dBm</p>
+        <p>${useArea(p.cfg) ? 'By area · 635 / 634' : 'Aruba ' + esc(p.cfg.model)} · ${p.cfg.target} dBm</p>
         <p class="aiRecord">${icon('Sparkles', 14)}${esc(aiStatus(p))}</p>
       </div>
+      ${heightSummary(p)}
       ${p.suggestions ? tabButton('detect', 'Review detected features') : ''}
       ${btn('addMap', 'Plus', 'Add map', 'link moreMap')}
     </div>` + reviewNotes(p),
@@ -510,7 +512,7 @@ function overview(p, s) {
             (p.aps.some((a) => equipment(p, a).assumed)
               ? '<small class="apEvidence">AP-634 assumes AP-ANT-311 · 5 dBi net. Check the antenna in settings.</small>'
               : '') +
-            row('Mounting height', ft(c.height)) +
+            heightSummary(p) +
             row('Target spacing', ft(c.spacing)),
           tabButton('settings', 'Edit'),
         ) +
@@ -597,7 +599,7 @@ function assumptions(p, s, cableOnly = false) {
         ? sect(
             'Per cable run',
             group([
-              ['rise', 'Total vertical', 'ft'],
+              ...(c.heights ? [] : [['rise', 'Total vertical', 'ft']]),
               ['slack', 'Service loops', 'ft'],
               ['cords', 'All patch cords', 'ft'],
             ]) +
@@ -606,14 +608,27 @@ function assumptions(p, s, cableOnly = false) {
                   ft(channelLimit(c)) +
                   ' channel check.',
               ) +
-              `<p class="muted">Enter the full rise and drop for each run. Review penetrations, tray detours, patching, cable type and site conditions with your installer.</p>`,
+              (c.heights
+                ? num(
+                    'extraRise',
+                    'Extra vertical per run',
+                    inFeet(c.heights.extra),
+                    'ft',
+                    0,
+                    328.08,
+                    'any',
+                    'required',
+                  )
+                : '') +
+              `<p class="muted">${c.heights ? 'Each run includes the AP height plus extra vertical cable.' : 'Enter the full rise and drop for each run.'} Review penetrations, tray detours, patching, cable type and site conditions with your installer.</p>`,
           )
         : sect(
             'Access point',
             modelMenu(c) +
               gain(c) +
+              heightSummary(p) +
               group([
-                ['height', 'Mount height', 'ft'],
+                ...(c.heights ? [] : [['height', 'Mount height', 'ft']]),
                 ['power', 'Radio TX', 'dBm'],
                 ['spacing', 'AP spacing', 'ft'],
                 ['clearance', 'Wall clearance', 'ft'],
@@ -919,6 +934,7 @@ function toolPanel(p, s) {
         note(message) +
           (t === 'omit' ? mountOption(s.mountOnly) : '') +
           (barrier ? materialForm(t, s.material, s.loss) : '') +
+          (t === 'racks' ? rackField(p, s) : '') +
           (t === 'outline' && count === 2 ? primary('rectOutline', 'Use rectangle', 'Square') : '') +
           (t === 'route' ? row('Destination', apLabel(p.aps[s.routeIndex])) : '') +
           (count
@@ -974,7 +990,8 @@ function inspect(p, s) {
         row('Hardware', 'Aruba ' + equipment(p, q).model) +
           apFields(p, q, i) +
           '<small class="apEvidence">Changing area or model pins this AP for replanning.</small>' +
-          row('Mounting height', ft(p.cfg.height)) +
+          row('Mounting height', ft(equipment(p, q).height)) +
+          row('Height source', equipment(p, q).heightSource) +
           (s.issues[i]?.length ? note(s.issues[i].join(' · '), 'warn') : '') +
           btn(
             'lock',
@@ -998,7 +1015,7 @@ function inspect(p, s) {
               row('Connected to', roomLabel(w.room)) +
               row('Straight line', ft(w.direct)) +
               row(w.manual ? 'Traced route' : 'Right-angle route', ft(w.path)) +
-              row('Rise + slack', ft(p.cfg.rise + p.cfg.slack)) +
+              row('Rise + slack', ft(w.rise + p.cfg.slack)) +
               row('Permanent link', ft(w.link) + ' / 295.3 ft', w.link > 90 ? 'over' : '') +
               row('Patch cords', ft(p.cfg.cords)) +
               row('Full channel', ft(w.total) + ' / ' + ft(channelLimit(p.cfg)), w.status) +
@@ -1044,7 +1061,7 @@ function inspect(p, s) {
         (k === 'zones'
           ? note('This area carries extra weight during layout planning.')
           : k !== 'omit'
-            ? materialForm(k, q.material, q.loss)
+            ? materialForm(k, q.material, q.loss) + (k === 'racks' ? rackField(p, q) : '')
             : mountOption(q.mountOnly)),
     )
   }

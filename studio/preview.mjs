@@ -1,3 +1,4 @@
+import { heightSummary } from './height-ui.mjs'
 import { mapTitle } from './maps.mjs'
 import { useArea, bounds, percent, channelLimit, distance, crosses, hits } from './engine.mjs'
 import { ft, inFeet } from './units.mjs'
@@ -122,7 +123,6 @@ export function layoutReview(original, preview, before) {
         )
       : '') +
     row('Gap samples', stats.gaps + ' / ' + stats.n) +
-    row('Mounting height', ft(c.height)) +
     row('Pinned APs', fixed) +
     (hasRooms
       ? row(
@@ -172,6 +172,7 @@ export function layoutReview(original, preview, before) {
             ? `<div class="densityTitle"><b>Proposed APs</b>${btn('previewList', '', 'Back to summary', 'link')}</div>${warnScale ? note('Verify the estimated scale before applying.', 'warn') : ''}${apInventory(p, preview, true)}`
             : `<div class="previewModel">${useArea(c) ? 'By area · AP-635 / AP-634' : 'Aruba ' + esc(c.model)} · ${esc(mapTitle(p))}</div>
         ${layoutMetrics(preview)}
+        ${heightSummary(p, true, preview.trials)}
         ${estimate?.assumed || /assumes millimeters/i.test(p.source) ? note('Assuming millimeters · ' + sizeText(p) + '. Verify a printed distance and the outline before applying.', 'warn') : ''}
         ${areaSummary(p)}${densityPanel(preview, original)}
         <div class="roomCheck">

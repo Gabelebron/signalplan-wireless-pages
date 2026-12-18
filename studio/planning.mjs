@@ -1,6 +1,17 @@
-import { balanceSpacing, coverageLimits } from './balance.mjs?v=19'
+import { mountProfile, trialHeights } from './heights.mjs'
+import { fromFeet, inFeet } from './units.mjs'
+import { balanceSpacing, coverageLimits } from './balance.mjs?v=21'
 import { scaleEvidence } from './dimensions.mjs'
-import { radio, distance, editEquipment, optimize, cable, checkAll, survey } from './engine.mjs?v=17'
+import {
+  radio,
+  equipment,
+  distance,
+  editEquipment,
+  optimize,
+  cable,
+  checkAll,
+  survey,
+} from './engine.mjs?v=21'
 
 export function featureSelection(p) {
   const a = p.suggestions
@@ -60,9 +71,46 @@ export function prepareLayout(p, selection, goal) {
   return plan
 }
 
+// Compare the same AP locations on the same sampling grid. Only change one
+// area's mounting height per trial. No AI, replanning or shared writes here.
+export function heightTrials(plan, stats, wires) {
+  if (!plan.cfg.heights || !stats) return {}
+  const profile = mountProfile(plan)
+  const areas = new Set(plan.aps.map((a) => equipment(plan, a, profile).area))
+  const results = {}
+  for (const area of areas) {
+    const levels = trialHeights(profile, area)
+    if (levels.length < 2) continue
+    results[area] = levels.map((feet) => {
+      const same = feet === inFeet(profile[area].height)
+      const f = { ...plan, cfg: { ...plan.cfg, heights: { ...plan.cfg.heights, [area]: fromFeet(feet) } } }
+      // A comparison needs one qualifying AP per cell, not a new heat map.
+      // Reuse the exact survey grid and stop after the first qualifying signal.
+      let primary = stats.primary
+      if (!same) {
+        const rf = radio(f)
+        primary = 0
+        for (const q of stats.cells) {
+          for (const a of f.aps) {
+            if ((a.x - q.x) ** 2 + (a.y - q.y) ** 2 > rf.radius2) continue
+            if (rf.predict(a, q) >= f.cfg.target) {
+              primary++
+              break
+            }
+          }
+        }
+      }
+      const runs = same ? wires : f.aps.map((a) => cable(f, a))
+      return { feet, primary, n: stats.n, over: runs.filter((w) => w?.status === 'over').length }
+    })
+  }
+  return results
+}
 function evaluate(floor, aps, stats) {
   const plan = { ...floor, aps }
-  return { aps, stats: stats ?? survey(plan), wires: aps.map((a) => cable(plan, a)), issues: checkAll(plan) }
+  stats ??= survey(plan)
+  const wires = aps.map((a) => cable(plan, a))
+  return { aps, stats, wires, issues: checkAll(plan), trials: heightTrials(plan, stats, wires) }
 }
 // A correction belongs to the physical mount, not its display number.
 // Recalculate predictions without moving any other AP or mutating the saved floor.

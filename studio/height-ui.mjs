@@ -1,0 +1,147 @@
+import { fromFeet, inFeet, ft } from './units.mjs'
+import { heightSettings, mountProfile, rackTop } from './heights.mjs'
+import { percent } from './engine.mjs'
+
+const areas = ['warehouse', 'office']
+const names = { warehouse: 'Warehouse', office: 'Office', rack: 'Rack height' }
+const levels = {
+  warehouse: [20, 25, 30, 35, 40],
+  office: [8, 9, 10, 12, 15, 20],
+  rack: [10, 15, 20, 22, 24, 25, 30, 35, 40],
+}
+const feet = (v) => inFeet(v) + ' ft'
+
+function heightField(k, v) {
+  const n = Number.isFinite(v) ? inFeet(v) : null
+  const mode = n === null ? v : levels[k].includes(n) ? String(n) : 'custom'
+  const choices = [
+    ['auto', k === 'rack' ? 'Use plan' : 'Auto'],
+    ['unknown', 'I don’t know'],
+    ...levels[k].map((f) => [String(f), f + ' ft']),
+    ['custom', 'Custom…'],
+  ]
+  return `<div class="heightField">
+    <label for="height-${k}">${names[k]}${k === 'rack' ? '' : ' AP'}</label>
+    <select id="height-${k}" data-height="${k}">${choices.map(([val, text]) => `<option value="${val}" ${val === mode ? 'selected' : ''}>${text}</option>`).join('')}</select>
+    <input id="custom-${k}" aria-label="Custom ${names[k].toLowerCase()} height in feet" type="number" min="${k === 'rack' ? 1 : 4}" max="130" step="any" required placeholder="Feet" value="${n ?? ''}" ${mode === 'custom' ? '' : 'hidden disabled'}>
+  </div>`
+}
+
+export function heightNote(p) {
+  const profile = mountProfile(p)
+  const evidence = []
+  for (const k of areas) {
+    const m = profile[k]
+    if (m.printed) evidence.push(names[k] + ' AP ' + feet(m.printed))
+    if (m.ceiling) evidence.push(names[k] + ' ceiling ' + feet(m.ceiling))
+  }
+  if (p.heightEvidence?.rack) evidence.push('Racks ' + feet(p.heightEvidence.rack))
+  const found = p.racks.filter((r) => r.readHeight).length
+  if (found) evidence.push(found + ' marked rack ' + (found === 1 ? 'height' : 'heights'))
+  return evidence.length
+    ? 'Read from plan · ' + evidence.join(' · ')
+    : p.analyzedAt
+      ? 'No clear height labels found. Pick heights or use “I don’t know”.'
+      : 'AI will look for printed heights when you analyze this map.'
+}
+
+function rackText(profile) {
+  const { known, count, top, low } = profile.racks
+  if (!top) return count ? 'Unknown · full rack loss' : 'Unknown'
+  const value = low && Math.abs(top - low) > 0.001 ? inFeet(low) + '–' + feet(top) : feet(top)
+  return count ? value + ' · ' + known + '/' + count + ' rows' : value + ' typical'
+}
+function status(p) {
+  const profile = mountProfile(p)
+  const details = areas
+    .map((k) => {
+      const m = profile[k]
+      return `<div><span>${names[k]}</span><b>${feet(m.height)}</b><small>${m.source}</small></div>`
+    })
+    .join('')
+  return `<div class="heightValues">${details}<div><span>Racks</span><small>${rackText(profile)}</small></div></div>
+    ${profile.warnings.map((s) => `<p class="heightWarn">${s}</p>`).join('')}`
+}
+
+export function heightForm(p) {
+  const h = heightSettings(p.cfg)
+  const plan = {
+    ...p,
+    racks: p.racks.length ? p.racks : p.suggestions?.racks || [],
+    cfg: { ...p.cfg, heights: h },
+  }
+  return `<section class="heightEditor" id="heightEditor" aria-label="AP and rack heights">
+    <h3>AP and rack heights <small>Feet above the floor</small></h3>
+    <p>${heightNote(plan)}</p>
+    <div class="heightFields">${[...areas, 'rack'].map((k) => heightField(k, h[k])).join('')}</div>
+    <div id="heightResult" aria-live="polite">${status(plan)}</div>
+    <p>Auto uses printed AP heights first. Otherwise it estimates 3 ft above the tallest warehouse rack, capped at the ceiling. “I don’t know” compares the same APs at different heights.</p>
+    <p>Rack height fills missing rows. Select a rack on the map to change its height or contents.</p>
+    <label class="heightExtra">Extra vertical cable per AP (ft)<input id="height-extra" type="number" min="0" max="328.08" step="any" required value="${inFeet(h.extra)}"></label>
+    <p>Each run includes its AP height plus this allowance for vertical detours. Loops and patch cords are counted separately.</p>
+  </section>`
+}
+
+export function readHeights(root, report = true) {
+  const h = {}
+  for (const k of [...areas, 'rack', 'extra']) {
+    let el = root.querySelector('#height-' + k)
+    if (el.value === 'custom') el = root.querySelector('#custom-' + k)
+    if (!el.checkValidity()) {
+      if (report) el.reportValidity()
+      return
+    }
+    h[k] = ['auto', 'unknown'].includes(el.value) ? el.value : fromFeet(Number(el.value))
+  }
+  return h
+}
+export function refreshHeights(root, p, target) {
+  const k = target?.dataset.height
+  if (k) {
+    const custom = root.querySelector('#custom-' + k)
+    custom.hidden = custom.disabled = target.value !== 'custom'
+    if (!custom.hidden) custom.focus()
+  }
+  const h = readHeights(root, false)
+  root.querySelector('#heightResult').innerHTML = h
+    ? status({
+        ...p,
+        racks: p.racks.length ? p.racks : p.suggestions?.racks || [],
+        cfg: { ...p.cfg, heights: h },
+      })
+    : '<p class="heightWarn">Check the heights in feet.</p>'
+}
+
+export function heightSummary(p, review = false, trials = {}) {
+  const m = mountProfile(p)
+  const rows = areas
+    .map((k) => {
+      const list = trials?.[k]
+      if (!list?.length) return ''
+      return `<div class="heightScenario"><b>${names[k]} height · Floor coverage</b><div>${list.map((t) => `<span class="${t.feet === inFeet(m[k].height) ? 'current' : ''}">${t.feet} ft<strong>${percent(t.primary, t.n)}</strong>${t.over ? `<em>${t.over} over limit</em>` : ''}</span>`).join('')}</div></div>`
+    })
+    .join('')
+  const uncertain = areas.some((k) => m[k].estimated)
+  return `<section class="heightSummary">
+    <div class="heightHead"><b>${uncertain ? 'Check estimated heights' : 'AP heights'}</b><button class="link" data-act="${review ? 'editHeights' : 'designHeights'}">Edit heights</button></div>
+    ${p.cfg.heights ? status(p) : `<p>Saved floor setting · ${ft(p.cfg.height)} for all APs</p>`}
+    ${uncertain && p.analyzedAt && !Object.keys(p.heightEvidence || {}).length && !m.racks.known ? '<p>No clear height labels found. Choose Edit heights to set your own or select “I don’t know”.</p>' : ''}
+    ${rows ? rows + '<p>Same APs, one area changed at a time. Check the heights on site.</p>' : ''}
+  </section>`
+}
+
+export function rackField(p, r) {
+  const top = rackTop(p, r)
+  const value = Number.isFinite(r.rackHeight) ? inFeet(r.rackHeight) : ''
+  const hint =
+    r.rackHeight === 'unknown'
+      ? 'Unknown'
+      : r.readHeight
+        ? 'Plan · ' + feet(r.readHeight)
+        : top
+          ? 'Default · ' + feet(top)
+          : 'Unknown'
+  return `<label class="field">Rack height above floor<span><input type="number" id="rowHeight" min="1" max="130" step="any" value="${value}" placeholder="${hint}"><small>ft</small></span></label>
+    ${r.readHeight || rackTop(p, {}) || r.rackHeight === 'unknown' ? `<label class="tick"><input type="checkbox" id="rowHeightUnknown" ${r.rackHeight === 'unknown' ? 'checked' : ''}>Height unknown for this row</label>` : ''}
+    <small class="apEvidence">${value !== '' ? 'Clear to use the plan or rack default.' : top ? 'Using ' + feet(top) + '. Enter a value to override.' : 'Unknown height uses the full loss per crossing.'}</small>`
+}
