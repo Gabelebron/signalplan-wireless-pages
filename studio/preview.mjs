@@ -139,6 +139,7 @@ export function layoutReview(original, preview, before) {
       <div class="previewInfo">
         <div class="previewModel">Aruba ${esc(c.model)} · ${esc(mapTitle(p))}</div>
         <div class="previewMetrics"><div><strong>${n}</strong>Proposed APs</div><div><strong>${signal}</strong>Est. coverage</div></div>
+        ${estimate?.assumed || /assumes millimeters/i.test(p.source) ? note('Assuming millimeters · ' + sizeText(p) + '. Verify a printed distance and the outline before applying.', 'warn') : ''}
         ${densityPanel(preview, original)}
         <div class="roomCheck">
         ${

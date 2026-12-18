@@ -248,12 +248,91 @@ function scanConsensus(refs, p) {
 
 // Keep import calibration strict. A planning preview may separately use a
 // set of corroborated lengths, subject to explicit approval.
+// A bare number is never a general length. Only consider these readings
+// on traced, tick-to-tick spans. Require independent evidence on both axes.
+// Keep the inference separate from explicit lengths even after a save/reload.
+export function drawingSpans(p, items, origin) {
+  const candidates = []
+  for (const { a, b, label } of items) {
+    if (typeof label !== 'string' || !/^[1-9]\d{0,2}[.,]?\d{3}$/.test(label.trim())) continue
+    const n = Number(label.trim().replace(/[.,]/, ''))
+    if (n > 500000) continue
+    candidates.push({ a, b, origin, assumed: true, label: n + ' mm' })
+  }
+  const group = matchingSpans(p, uniqueReferences(candidates))
+  return group || []
+}
+function matchingSpans(p, refs) {
+  const along = (r) => (Math.abs(r.a.x - r.b.x) > Math.abs(r.a.y - r.b.y) ? 'x' : 'y')
+  const size = (r) => distance(r.a, r.b)
+  const scale = (r) => size(r) / parseLength(r.label)
+  const distinct = []
+  for (const r of refs) {
+    const k = along(r),
+      d = size(r)
+    if (d < 65 || Math.abs(r.a[k] - r.b[k]) < 0.997 * d) continue
+    // Parallel copies of the same span do not count as independent evidence.
+    const ends = (t) => [Math.min(t.a[k], t.b[k]), Math.max(t.a[k], t.b[k])]
+    if (distinct.some((t) => along(t) === k && ends(t).every((v, i) => Math.abs(v - ends(r)[i]) < 0.015 * d)))
+      continue
+    distinct.push(r)
+  }
+  const matches = (base) => distinct.filter((r) => scale(r) >= scale(base) && scale(r) <= scale(base) * 1.025)
+  const group = distinct.map(matches).sort((a, b) => b.length - a.length)[0]
+  if (!group || group.length < 4 || group.length < 0.7 * distinct.length) return
+  if (new Set(group.map(along)).size !== 2 || new Set(group.map((r) => parseLength(r.label))).size < 3) return
+  const longest = Math.max(...group.map(size))
+  if (longest < 0.15 * Math.min(p.w, p.h) || longest < 1.5 * Math.min(...group.map(size))) return
+  if (!group.some((a) => group.some((b) => distance(a.a, b.a) > 0.15 * Math.max(p.w, p.h)))) return
+  if (
+    distinct
+      .filter((r) => !group.includes(r))
+      .some((r) => matches(r).filter((t) => !group.includes(t)).length >= 3)
+  )
+    return
+  return group
+}
+
+// Prefer printed units, then locally traced digits over model-only readings
+// of the same span. Preserve original marker indices in the inspector.
+export function mergeReferences(...sources) {
+  const priority = (r) => (!r.assumed ? 0 : r.origin === 'OCR' ? 1 : 2)
+  return uniqueReferences(sources.flat().sort((a, b) => priority(a) - priority(b)))
+}
 export function scaleEvidence(p) {
   const refs = (p.references || []).map((r) => ({
     ...r,
     span: distance(r.a, r.b),
     ppm: distance(r.a, r.b) / parseLength(r.label),
   }))
+  const explicit = measuredScale(
+    p,
+    refs.filter((r) => !r.assumed),
+  )
+  const inferred = refs.filter((r) => r.assumed)
+  if (!inferred.length) return explicit
+  if (explicit?.canPreview) return { ...explicit, refs, supplemental: refs.length - explicit.group.length }
+  const group = matchingSpans(p, inferred)
+  const estimate = measuredScale(p, group || inferred)
+  const conflict =
+    !group ||
+    estimate.conflict ||
+    !!explicit?.refs.some(
+      (r) => (r.origin === 'PDF' || r.span >= 90) && Math.abs(r.ppm / estimate.ppm - 1) > 0.04,
+    )
+  return {
+    ...estimate,
+    refs,
+    assumed: true,
+    auto: false,
+    conflict,
+    canPreview: !conflict && !estimate.blocked && Math.max(p.w, p.h) / estimate.ppm < 5000,
+    supplemental: refs.length - estimate.group.length,
+    source: estimate.source + ' · assumes millimeters',
+  }
+}
+
+function measuredScale(p, refs) {
   if (!refs.length) return null
   const tolerance = 0.025
   const pdf = refs.filter((r) => r.origin === 'PDF')
@@ -281,7 +360,7 @@ export function scaleEvidence(p) {
       p.scaleHint?.warning &&
       /variable|multiple|unscaled view|not to scale|\bN\.?T\.?S\b/i.test(p.scaleHint.warning)
     ) || !!p.variableScale
-  const scan = !pdf.length && !blocked ? scanConsensus(refs, p) : null
+  const scan = !pdf.length && !blocked && !refs.some((r) => r.assumed) ? scanConsensus(refs, p) : null
   if (strongPDF) group = pdf
   else if (scan) group = scan
   const ppm = ratioOf(group)

@@ -197,33 +197,65 @@ function aiStatus(p) {
   return p.suggestions?.ai || Array.isArray(p.review) ? 'Previous AI analysis' : 'No AI analysis recorded'
 }
 
+function findings(p) {
+  const a = p.suggestions
+  if (!a?.ai) return ''
+  const counts = [
+    [a.walls?.length, 'wall', 'walls'],
+    [a.racks?.length, 'rack row', 'rack rows'],
+    [a.zones?.length, 'priority area', 'priority areas'],
+    [a.omit?.length, 'mount exclusion', 'mount exclusions'],
+  ]
+  return counts
+    .filter(([n]) => n)
+    .map(([n, one, many]) => n + ' ' + (n === 1 ? one : many))
+    .join(' · ')
+}
 function planActions(p, s) {
   if (!p.image) return foot(auto(p, s))
   const ready = readyForPreview(p) && !(p.cfg.model === 'AP-634' && p.cfg.gain == null)
   const local = ready
     ? btn('auto', 'Radio', 'Auto-place APs <small>No AI</small>', 'wide localAP')
     : auto(p, s)
-  const ai = btn('analyzeMap', 'Sparkles', 'Analyze with AI', 'wide ai')
+  const done = !!p.analyzedAt
+  const ai = btn(
+    'analyzeMap',
+    'Sparkles',
+    done ? 'Analyze again with AI' : 'Analyze with AI',
+    done ? 'wide' : 'wide ai',
+  )
   const disclosure = s.aiConnected
     ? 'OpenAI receives this map, settings and notes. API charges apply.'
     : 'Team AI is offline. Select Analyze with AI to check the connection.'
+  if (done)
+    return foot(
+      `<div class="planActions completed">${local}${ai}<small>${s.aiConnected ? 'Only a new AI analysis sends this map to OpenAI and incurs API charges.' : disclosure}</small></div>`,
+    )
   return foot(`<div class="planActions">${ai}<small>${disclosure}</small>${local}</div>`)
 }
 
 function setupPanel(p, s) {
   const evidence = !p.ppm && scaleEvidence(p)
   const ready = readyForPreview(p)
-  const references = p.references?.length || 0
+  const references = evidence?.canPreview ? evidence.group.length : p.references?.length || 0
   const printed = !ready && p.scaleHint?.ratio && !evidence?.conflict
   const suggested = printed ? (p.scaleHint.pxPerPoint * 72) / (0.0254 * p.scaleHint.ratio) : evidence?.ppm
-  const size = p.ppm ? sizeText(p) : ready || printed ? sizeText({ ...p, ppm: suggested }) : ''
-  const hint = printed
-    ? 'Printed scale 1:' + p.scaleHint.ratio + ' · Verify the sheet size before using this estimate.'
-    : size
-      ? p.ppm && !/estimate/i.test(p.source)
-        ? esc(p.source)
-        : 'Estimated size · verify a known length'
-      : 'You can mark rooms now. Use AI to look for dimensions or enter one known length.'
+  const size =
+    ready || printed
+      ? sizeText({ ...p, ppm: p.ppm || suggested, outline: p.suggestions?.boundary || p.outline })
+      : ''
+  const hint =
+    (evidence?.assumed && ready) || /assumes millimeters/i.test(p.source)
+      ? 'Assumes millimeters. Check a printed distance before applying the layout.'
+      : printed
+        ? 'Printed scale 1:' + p.scaleHint.ratio + ' · Verify the sheet size before using this estimate.'
+        : size
+          ? p.ppm && !/estimate/i.test(p.source)
+            ? esc(p.source)
+            : 'Estimated size · verify a known length'
+          : p.analyzedAt
+            ? 'One known distance is needed to place APs. Choose Set scale and click both ends of that distance.'
+            : 'You can mark rooms now. Use AI to look for dimensions or enter one known length.'
   const rooms = p.rooms
     .map((r, i) =>
       btn('pick:rooms:' + i, r.id.startsWith('MDF') ? 'Server' : 'Network', roomLabel(r), 'roomTag'),
@@ -235,6 +267,7 @@ function setupPanel(p, s) {
     content(
       `
     <div class="mapSetup">
+      ${p.analyzedAt ? `<div class="analysisDone"><strong>${icon('CircleCheck', 16)} AI analysis complete</strong>${findings(p) ? '<p>' + findings(p) + '</p>' : ''}<p>${ready ? 'Choose Auto-place APs to preview the saved analysis.' : 'Set the scale to continue with these results.'}</p></div>` : ''}
       <div class="setupMeasure ${ready ? '' : 'pending'}">
         <div>${icon(ready ? 'CircleCheck' : 'Ruler', 16)}<b>${references ? references + (references === 1 ? ' dimension' : ' dimensions') + ' found' : ready ? 'Scale available' : 'Measurement check'}</b>
         ${btn('tool:scale', '', ready ? 'Review' : 'Set scale', 'link')}</div>
@@ -267,17 +300,25 @@ function nextStep(p, s) {
     text,
     action = ''
   if (!ready) {
-    title = 'Confirm one distance'
-    text = p.references?.length
-      ? 'Choose a printed length and check its endpoints. That gives SignalPlan the distance needed for APs and cable runs.'
-      : 'Click both ends of a known distance on the map, enter the length in feet, then choose Use distance.'
+    title = p.analyzedAt ? 'AI finished · Scale needed' : 'Confirm one distance'
+    text = p.analyzedAt
+      ? (findings(p) ? findings(p) + '. ' : '') +
+        'AP placement is paused. Click both ends of a known distance, enter the length in feet, then choose Use distance. Your analysis is saved.'
+      : p.references?.length
+        ? 'Choose a printed length and check its endpoints. That gives SignalPlan the distance needed for APs and cable runs.'
+        : 'Click both ends of a known distance on the map, enter the length in feet, then choose Use distance.'
   } else if (p.cfg.model === 'AP-634' && p.cfg.gain == null) {
     title = 'Enter antenna gain'
     text = 'The AP-634 uses an external antenna. Enter its gain after cable loss in Planning settings.'
   } else if (!p.aps.length) {
-    title = p.rooms.length ? 'Equipment rooms marked' : 'Set up this floor'
-    text =
-      'Mark all your rooms first. Choose Analyze with AI to read the drawing or Auto-place APs to use existing measurements.'
+    title = p.analyzedAt
+      ? 'AI analysis complete'
+      : p.rooms.length
+        ? 'Equipment rooms marked'
+        : 'Set up this floor'
+    text = p.analyzedAt
+      ? 'Auto-place APs previews the saved analysis without another AI request.'
+      : 'Mark all your rooms first. Choose Analyze with AI to read the drawing or Auto-place APs to use existing measurements.'
     if (p.image) action = btn('setup', 'Layers', 'Map setup', 'wide')
   } else if (!p.rooms.length && wired) {
     title = 'Where is your MDF?'
@@ -548,23 +589,25 @@ function scaleCard(p, s) {
     : 'Single dimension'
   const status = conflict ? 'Conflicting scales' : match
   const details =
-    ev.scanEstimate && ev.canPreview
-      ? 'Local scan matched horizontal and vertical lengths inside the floor. Preview APs now, then verify a long distance on site.'
-      : conflict
-        ? 'The readings disagree. Select a dimension below, check both endpoints, then use that length. You can also mark a known distance.'
-        : blocked
-          ? ev.canPreview
-            ? 'The sheet has a scale warning. Preview with this estimate, then verify a long distance on site.'
-            : 'The sheet has a scale warning. Check the endpoints of a printed length before using it.'
-          : ev.auto
-            ? 'Matched PDF labels to dimension lines. Check the boundary before planning.'
-            : 'Check both ends of the highlighted lines before using this estimate.'
+    ev.assumed && ev.canPreview
+      ? 'The drawing omits units. These spans agree if the numbers are millimeters. Check a long span below before applying.'
+      : ev.scanEstimate && ev.canPreview
+        ? 'Local scan matched horizontal and vertical lengths inside the floor. Preview APs now, then verify a long distance on site.'
+        : conflict
+          ? 'The readings disagree. Select a dimension below, check both endpoints, then use that length. You can also mark a known distance.'
+          : blocked
+            ? ev.canPreview
+              ? 'The sheet has a scale warning. Preview with this estimate, then verify a long distance on site.'
+              : 'The sheet has a scale warning. Check the endpoints of a printed length before using it.'
+            : ev.auto
+              ? 'Matched PDF labels to dimension lines. Check the boundary before planning.'
+              : 'Check both ends of the highlighted lines before using this estimate.'
   const controls = refs
     .map((r, i) =>
       btn(
         'reference:' + i,
         '',
-        `<b>D${i + 1}</b>${esc(r.label)}<small>${r.origin}</small>`,
+        `<b>D${i + 1}</b>${esc(r.label)}<small>${r.origin}${r.assumed ? ' · assumed' : ''}</small>`,
         'ref' + (s.refIndex === i ? ' active' : '') + (group.includes(r) ? '' : ' outlier'),
       ),
     )
@@ -585,7 +628,7 @@ function scaleCard(p, s) {
 function scalePanel(p, s) {
   const hint = p.scaleHint,
     d = s.pending.length === 2 ? distance(...s.pending) : 0
-  const width = bounds(p.outline).w,
+  const width = bounds(p.suggestions?.boundary || p.outline).w,
     isArea = ['sqft', 'sqm'].includes(s.unit)
   const unit = select(
     'unit',
@@ -642,11 +685,13 @@ function scalePanel(p, s) {
         ),
     ) +
     foot(
-      !s.pending.length && p.image && !p.aps.length
-        ? primary('setup', 'Back to map setup', 'ArrowLeft')
-        : readyForPreview(p) && !s.pending.length
-          ? auto(p, s)
-          : btn('home', 'ArrowLeft', 'Back to plan', 'wide'),
+      !s.pending.length && p.image && !p.aps.length && p.analyzedAt && readyForPreview(p)
+        ? auto(p, s)
+        : !s.pending.length && p.image && !p.aps.length
+          ? primary('setup', 'Back to map setup', 'ArrowLeft')
+          : readyForPreview(p) && !s.pending.length
+            ? auto(p, s)
+            : btn('home', 'ArrowLeft', 'Back to plan', 'wide'),
     )
   )
 }

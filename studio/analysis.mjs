@@ -1,9 +1,18 @@
 import { brief, rackStyle, notesOK } from './preferences.mjs'
 import { hosted, hostedRead } from './team.mjs'
 import { online, relayRead, startHost, stopHost } from './relay.mjs'
-import { distance, box, validOutline, area, inside } from './engine.mjs'
+import { distance, box, inside } from './engine.mjs'
 import { printedRegions, regionSheet, regionLabel } from './regions.mjs'
-import { parseLength, uniqueReferences, drawingMask, readDimensions, scaleEvidence } from './dimensions.mjs'
+import { dimensionBands, numberSheet, bandAt } from './bands.mjs'
+import { usableBoundary, shadedFloor } from './shading.mjs'
+import {
+  parseLength,
+  mergeReferences,
+  drawingSpans,
+  drawingMask,
+  readDimensions,
+  scaleEvidence,
+} from './dimensions.mjs'
 
 const bridge = 'http://127.0.0.1:8765/'
 let session
@@ -77,7 +86,8 @@ export function observations(p, raw) {
     list(items, n)
       .map((t) => ({ a: point(t?.a), b: point(t?.b), label: t?.label }))
       .filter((t) => t.a && t.b && distance(t.a, t.b) > Math.max(p.w, p.h) * 0.012)
-  const refs = segments(raw?.dimensions, 16)
+  const spans = segments(raw?.dimensions, 16)
+  const refs = spans
     .filter(
       (t) =>
         parseLength(t.label) &&
@@ -88,16 +98,8 @@ export function observations(p, raw) {
   const contour = list(raw?.boundary, 60).map(point)
   if (contour.length > 3 && contour[0] && contour.at(-1) && distance(contour[0], contour.at(-1)) < 1)
     contour.pop()
-  if (
-    contour.every(Boolean) &&
-    validOutline(contour) &&
-    area(contour) > 0.025 * p.w * p.h &&
-    !p.aps.length &&
-    !p.rooms.length &&
-    !p.racks.length &&
-    !p.walls.length
-  )
-    suggestions.boundary = contour
+  if (usableBoundary(p, contour)) suggestions.boundary = contour
+  else if (usableBoundary(p, p.suggestions?.boundary)) suggestions.boundary = p.suggestions.boundary
   const delta = 0.005 * Math.max(p.w, p.h)
   for (const { a, b } of segments(raw?.walls, 50)) {
     if (
@@ -152,7 +154,7 @@ export function observations(p, raw) {
     .map((t) => t.trim().slice(0, 220))
   return {
     review,
-    references: uniqueReferences(refs),
+    references: mergeReferences(refs, drawingSpans(p, spans, 'AI')),
     variableScale: raw?.variableScale === true,
     suggestions,
   }
@@ -212,6 +214,16 @@ async function recognize(source, progress, signal, regions) {
         for (const paragraph of block.paragraphs || [])
           for (const line of paragraph.lines || []) {
             const words = line.words || []
+            if (regions?.bands) {
+              for (const word of words) {
+                const { x0, y0, x1, y1 } = word.bbox
+                const row = bandAt(regions.bands, x0, y0)
+                if (!row || word.confidence < 60 || row !== bandAt(regions.bands, x1 - 1, y1 - 1)) continue
+                const point = (q) => ({ x: q.x / regions.factor, y: q.y / regions.factor })
+                labels.push({ a: point(row.a), b: point(row.b), label: word.text })
+              }
+              continue
+            }
             for (let i = 0; i < words.length; i++) {
               let found
               for (let n = 1; n <= 4 && i + n <= words.length; n++) {
@@ -251,7 +263,46 @@ async function recognize(source, progress, signal, regions) {
   }
   return labels
 }
-export async function readLocal(p, progress, signal) {
+async function tickMeasurements(p, pixels, factor, progress, signal) {
+  const bands = dimensionBands(pixels)
+  if (bands.length < 4 || signal.aborted) return
+  const { width, height, data } = numberSheet(bands)
+  const tiles = document.createElement('canvas')
+  tiles.width = width
+  tiles.height = height
+  tiles.getContext('2d').putImageData(new ImageData(data, width, height), 0, 0)
+  const words = await recognize(tiles, progress, signal, { bands, factor })
+  if (signal.aborted) return
+  const references = drawingSpans(p, words, 'OCR')
+  if (!references.length) return
+  const combined = mergeReferences(p.references || [], references)
+  if (!scaleEvidence({ ...p, references: combined })?.canPreview) return
+  const boundary = p.suggestions?.boundary || shadedFloor(p, pixels)
+  return { references, labels: [], ...(boundary ? { boundary } : {}) }
+}
+
+// Reopen previous AI results without issuing another AI request or writing
+// a new shared revision. A teammate still chooses whether to apply the layout.
+export async function recoverAnalysis(p, progress = () => {}) {
+  if (
+    !p.image ||
+    p.ppm ||
+    !p.analyzedAt ||
+    p.aps.length ||
+    p.variableScale ||
+    scaleEvidence(p)?.canPreview ||
+    Math.max(p.w, p.h) > 4096
+  )
+    return p
+  progress('Locating printed spans…')
+  const scan = await readLocal(p, progress, new AbortController().signal, true)
+  if (!scan) return p
+  const plan = { ...p, references: mergeReferences(p.references || [], scan.references) }
+  if (scan.boundary) plan.suggestions = { walls: [], racks: [], ...p.suggestions, boundary: scan.boundary }
+  return plan
+}
+
+export async function readLocal(p, progress, signal, bandsOnly = false) {
   const img = new Image()
   img.src = p.image
   await img.decode()
@@ -262,6 +313,12 @@ export async function readLocal(p, progress, signal) {
   const ctx = canvas.getContext('2d')
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
   const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
+  if (signal.aborted) return null
+  if (!p.ppm && !p.variableScale && !p.suggestions?.enclosed) {
+    const scan = await tickMeasurements(p, pixels, factor, progress, signal)
+    if (scan) return scan
+  }
+  if (bandsOnly || signal.aborted) return null
   const raster = drawingMask(pixels)
   if (p.suggestions?.enclosed && factor === 1 && !signal.aborted) {
     progress('Locating dimension lines inside the floor…')

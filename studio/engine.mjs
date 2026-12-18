@@ -169,7 +169,14 @@ function route(p, ap, r, manual) {
     const cost = (b) =>
       p.racks.filter((rack) => hits(r, b, rack) || hits(b, ap, rack)).length * 2 +
       p.walls.filter((w) => crosses(r, b, w) || crosses(b, ap, w)).length
-    points = [r, cost(x) < cost(y) ? x : y, ap]
+    // Compare the two equal-length paths against the actual outline first.
+    // A bend can sit inside while one leg still cuts through an exterior notch.
+    const border = edges(p.outline)
+    const indoors = (b) => inside(b, p.outline) && !border.some((e) => crosses(r, b, e) || crosses(b, ap, e))
+    const xIn = indoors(x),
+      yIn = indoors(y)
+    const useX = xIn !== yIn ? xIn : cost(x) < cost(y)
+    points = [r, useX ? x : y, ap]
   }
   const m = points.slice(1).reduce((s, b, i) => s + distance(points[i], b), 0) / p.ppm
   const crossing =

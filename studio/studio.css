@@ -2969,6 +2969,31 @@ dialog:has(.layoutReview) .modalBody {
   display: flex;
   margin-top: 9px;
 }
+.analysisDone {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  color: #173c6a;
+  background: #eff5ff;
+  border-radius: 12px;
+}
+.analysisDone strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+}
+.mapSetup .analysisDone p {
+  margin: 5px 0 0;
+  color: #334e70;
+}
+.planActions.completed > button:first-child {
+  color: white;
+  border-color: #11655f;
+  background: #10716a;
+}
+.planActions.completed > button:first-child:hover {
+  background: #0a5954;
+}
 .planActions {
   display: flex;
   flex-direction: column;

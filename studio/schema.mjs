@@ -73,6 +73,7 @@ export function validate(p) {
       range(p.scaleHint.pxPerPoint, 0.00001, 1e6) && (!p.scaleHint.ratio || range(p.scaleHint.ratio, 1, 1e5)),
     )
   if (p.notice !== undefined) assert(typeof p.notice === 'string' && p.notice.length <= 600)
+  if (p.manualBoundary !== undefined) assert(typeof p.manualBoundary === 'boolean')
   if (p.references)
     list(
       p.references,
@@ -82,6 +83,8 @@ export function validate(p) {
         point(r.b) &&
         distance(r.a, r.b) > 0 &&
         parseLength(r.label) > 0 &&
+        (r.assumed === undefined ||
+          (r.assumed === true && /^[1-9]\d{3,5} mm$/.test(r.label) && r.origin !== 'PDF')) &&
         ['PDF', 'OCR', 'AI'].includes(r.origin),
     )
   if (p.dimensionLabels) list(p.dimensionLabels, 40, (t) => parseLength(t) > 0)

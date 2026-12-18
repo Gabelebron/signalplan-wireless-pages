@@ -36,9 +36,9 @@ import {
   toolDefs,
 } from './ui.mjs'
 import { inFeet, fromFeet } from './units.mjs'
-import { scaleEvidence, parseLength, uniqueReferences } from './dimensions.mjs'
+import { scaleEvidence, parseLength, mergeReferences } from './dimensions.mjs'
 import { omitDimensionLines, recheckDrawing } from './sheet.mjs'
-import { paired, connect, disconnect, readAI, readLocal } from './analysis.mjs'
+import { paired, connect, disconnect, readAI, readLocal, recoverAnalysis } from './analysis.mjs'
 import { download, report, csv } from './storage.mjs'
 import {
   account,
@@ -259,10 +259,18 @@ function fit() {
 function fitPlan(showScale = false) {
   fit()
   const evidence = showScale ? scaleEvidence(p) : null
-  if (!p.planPanel && !p.suggestions?.enclosed && !evidence?.scanEstimate) return
+  const footprint = p.suggestions?.boundary || p.outline
+  if (
+    !p.planPanel &&
+    !p.suggestions?.enclosed &&
+    !evidence?.scanEstimate &&
+    !p.suggestions?.boundary &&
+    !p.references?.some((r) => r.assumed)
+  )
+    return
   const visible = evidence?.supplemental ? evidence.group : p.references || []
   const refs = showScale ? visible.flatMap((r) => [r.a, r.b]) : []
-  const b = bounds([...p.outline, ...refs]),
+  const b = bounds([...footprint, ...refs, ...p.rooms]),
     target = fitBox(p, stage, 1, s.pan)
   const rect = stage.getBoundingClientRect()
   const w = rect.width - (rect.width < 660 ? 30 : 120),
@@ -271,11 +279,11 @@ function fitPlan(showScale = false) {
   const newBox = fitBox(p, stage, s.zoom, s.pan)
   s.pan = { x: b.x + b.w / 2 - p.w / 2, y: b.y + b.h / 2 - p.h / 2 + 8 * newBox.unit }
 }
-async function readFloor(id) {
+async function readFloor(id, progress) {
   const item = await sharedRead(id)
   // Refinement is a view-time suggestion. Reading a project never writes it.
   const plan = await recheckDrawing(item.plan).catch(() => item.plan)
-  return { ...item, plan }
+  return { ...item, plan: await recoverAnalysis(plan, progress).catch(() => plan) }
 }
 function openPlan(plan, fresh = false, version = 0) {
   s.reviewFor = s.previewFor = null
@@ -287,7 +295,7 @@ function openPlan(plan, fresh = false, version = 0) {
   p = plan
   p.zones ??= []
   reset()
-  fitPlan(!p.ppm)
+  fitPlan(!p.ppm && !p.suggestions?.boundary)
   history = []
   future = []
   s.layer = 'all'
@@ -522,6 +530,8 @@ function finish() {
     if (!validOutline(s.pending)) return notify('Draw a closed shape without crossing lines.')
     change(() => {
       p.outline = s.pending
+      p.manualBoundary = true
+      if (p.suggestions) delete p.suggestions.boundary
       reset()
       if (!p.ppm) s.tool = 'scale'
       else if (p.suggestions) suggestions()
@@ -559,7 +569,7 @@ function calculateInBackground(plan, signal) {
       }
     }
     try {
-      worker = new Worker(new URL('./placement-worker.mjs?v=13', import.meta.url), { type: 'module' })
+      worker = new Worker(new URL('./placement-worker.mjs?v=15', import.meta.url), { type: 'module' })
       signal.addEventListener('abort', cancel, { once: true })
       worker.onmessage = ({ data }) => finish(data.layout, data.error)
       worker.onerror = (e) => {
@@ -665,8 +675,14 @@ async function openShared(id, ready = false) {
   const token = ++loadGeneration
   switching = true
   try {
-    busy('Opening shared project')
-    const item = await readFloor(id)
+    dialog(
+      'Opening shared project',
+      '<div class="loader"></div><p id="openStatus" class="muted" role="status">Loading the drawing…</p>',
+    )
+    const status = $('openStatus')
+    const item = await readFloor(id, (text) => {
+      status.textContent = 'Checking saved analysis on this device · ' + text
+    })
     if (token === loadGeneration && account) openPlan(item.plan, false, item.revision)
   } finally {
     switching = false
@@ -1058,7 +1074,9 @@ async function createImport(job, name) {
 }
 
 function mergeMeasurements(plan, result, local) {
-  plan.references = uniqueReferences([...(plan.references || []), ...result.references])
+  plan.references = mergeReferences(plan.references || [], result.references)
+  if (result.boundary && !plan.manualBoundary)
+    plan.suggestions = { walls: [], racks: [], ...plan.suggestions, boundary: result.boundary }
   if (local && !plan.ppm && plan.suggestions && !plan.suggestions.ai) {
     const old = plan.suggestions
     plan.suggestions = omitDimensionLines(old, plan.references, plan.w, plan.h)
@@ -1069,7 +1087,7 @@ function mergeMeasurements(plan, result, local) {
     ...new Set([
       ...(plan.dimensionLabels || []),
       ...(result.labels || []),
-      ...result.references.map((r) => r.label),
+      ...result.references.filter((r) => !r.assumed).map((r) => r.label),
     ]),
   ].slice(0, 40)
 }
@@ -1099,7 +1117,7 @@ async function teamPanel() {
       row('Service', msg) +
       btn('ai', 'Sparkles', 'Team AI connection', 'wide') +
       (admin
-        ? '<details><summary>Always-on AI service</summary><p>Keep AI available when your computer is off. <a href="./signalplan-cloud.zip?v=10" download>Download Windows setup</a>, extract all files and run <b>Set up hosted AI.cmd</b> as the Firebase project administrator. Enter your OpenAI key at the Firebase secret prompt. Hosting and API charges may apply.</p><p>After setup, check the service below. This check does not submit a drawing.</p>' +
+        ? '<details><summary>Always-on AI service</summary><p>Keep AI available when your computer is off. <a href="./signalplan-cloud.zip?v=15" download>Download Windows setup</a>, extract all files and run <b>Set up hosted AI.cmd</b> as the Firebase project administrator. Enter your OpenAI key at the Firebase secret prompt. Hosting and API charges may apply.</p><p>After setup, check the service below. This check does not submit a drawing.</p>' +
           btn(
             'toggleCloud',
             'Server',
@@ -1148,14 +1166,18 @@ async function analyzePlan(ai) {
       ai &&
       !p.ppm &&
       !result.variableScale &&
-      !p.references?.some((r) => r.origin === 'PDF' || r.origin === 'OCR') &&
-      (p.suggestions?.enclosed || !readyForPreview({ ...p, references: result.references }))
+      !readyForPreview(p) &&
+      (p.suggestions?.enclosed ||
+        result.references.some((r) => r.assumed) ||
+        !readyForPreview({ ...p, references: result.references }))
     ) {
       progress('Cross-checking printed lengths on this device…')
-      const scan = await readLocal(p, progress, controller.signal).catch(() => null)
+      const hasRead = p.references?.some((r) => r.origin === 'OCR')
+      const scan = await readLocal(p, progress, controller.signal, hasRead).catch(() => null)
       if (p !== start || controller.signal.aborted || !$('scanStatus') || !modal.open) return
       if (scan) {
-        result.references = uniqueReferences([...scan.references, ...result.references])
+        result.references = mergeReferences(scan.references, result.references)
+        if (scan.boundary && !result.suggestions.boundary) result.suggestions.boundary = scan.boundary
         result.labels = [...scan.labels, ...(result.labels || [])]
       }
     }
@@ -1175,7 +1197,13 @@ async function analyzePlan(ai) {
         props.omit?.length ||
         props.boundary)
     )
-    if (!result.references.length && !geometry && !result.review?.length && !result.labels?.length) {
+    if (
+      !result.variableScale &&
+      !result.references.length &&
+      !geometry &&
+      !result.review?.length &&
+      !result.labels?.length
+    ) {
       if (ai)
         change(() => {
           p.analyzedAt = Date.now()
@@ -1193,8 +1221,8 @@ async function analyzePlan(ai) {
     change(() => {
       reset()
       mergeMeasurements(p, result, !ai)
-      if (result.variableScale) p.variableScale = true
       if (ai) {
+        p.variableScale = !!result.variableScale
         p.review = result.review || []
         p.analyzedAt = Date.now()
       }
@@ -1221,7 +1249,9 @@ async function analyzePlan(ai) {
       notify(
         readyForPreview(p)
           ? 'Measurements found. Preview AP placement.'
-          : 'Confirm a printed distance to continue.',
+          : ai
+            ? 'AI finished. Confirm one distance to preview APs.'
+            : 'Confirm a printed distance to continue.',
       )
   } catch (e) {
     if (controller.signal.aborted || start !== p || !$('scanStatus')) return
@@ -1246,12 +1276,12 @@ function help() {
   <li><b>Check the preview.</b> Blue circles are APs. Use Drawing to inspect walls and rack rows. Select Place MDF on map and click your equipment room. The preview recalculates locations and cable runs. Add an IDF where needed.</li>
   <li><b>Save the layout.</b> Choose Apply estimate or Apply layout. Coverage shows estimated signal. Cabling lists runs in feet. Click a run to trace tray bends and check allowances. Verify scale, mount heights, coverage and routes on site.</li>
   <li><b>Make changes.</b> Auto-place APs previews the whole floor without a new AI request. Add one AP manually waits for a map click. Manually placed or moved APs stay pinned until you unpin them.</li></ol>
-  <details><summary>Why are there no APs yet?</summary><p>Wait for the scan to finish. When enough lengths agree, check the estimated floor size and choose Auto-place APs. If the scale is uncertain, zoom to a long printed distance, click its two endpoints, enter the length in feet and choose Use distance. Adding an MDF locates the cable origin. Apply the preview to see the APs in Coverage and runs in Cabling.</p></details>
-  <details><summary>What the measurements mean</summary><p>The spread compares the largest and smallest scale estimates in a matching group. It does not measure real-world accuracy. Printed dimensions can differ from a drawing marked NTS (not to scale). Verify a long reference on site. Selecting a numbered length zooms to its endpoints.</p></details>
+  <details><summary>Why are there no APs yet?</summary><p>Wait for the scan to finish. If AI analysis is complete, choose Auto-place APs to use the saved results without another AI request. Check the estimated size and the building outline before applying. If the scale is uncertain, zoom to a long printed distance, click its two endpoints, enter the length in feet and choose Use distance. Adding an MDF locates the cable origin. Apply the preview to see the APs in Coverage and runs in Cabling.</p></details>
+  <details><summary>What the measurements mean</summary><p>On drawings without units, several spans in both directions can support a preview assuming millimeters. Verify the units and a known distance first. The spread compares the largest and smallest scale estimates in a matching group. It does not measure real-world accuracy. Printed dimensions can differ from a drawing marked NTS (not to scale). Verify a long reference on site. Selecting a numbered length zooms to its endpoints.</p></details>
   <details><summary>How signal estimates work</summary><p>A 5.2 GHz log-distance model uses the lower of AP transmit power and client EIRP, plus AP gain, minus reserve, 46.77 dB at 3.28 ft, distance loss and barrier losses. Distance includes the height difference. Path loss grows by 10 × n × log₁₀(distance in feet / 3.28084).</p>
   <p>AP-635 and AP-565EX use published 5 GHz peak gains. AP-634 needs an external gain after cable loss. Peak gain in every direction is optimistic. This model has no 3D antenna patterns, stock database, interference or capacity simulation.</p>
   <p>Walls and racks use editable assumptions. Samples exclude racks and omitted areas. The planner tests a grid against clearance, spacing, signal and reach. It favors new coverage and lower cable lengths. An AP left pinned may violate limits.</p></details>
-  <details><summary>What the cable checks mean</summary><p>Automatic routes use the nearest marked room by horizontal plus vertical map distance. The two right-angle paths have the same length. We prefer fewer obstructions. Trace bends for tray routes. Review crossings and verify both limits on site.</p></details>
+  <details><summary>What the cable checks mean</summary><p>Automatic routes use the nearest marked room by horizontal plus vertical map distance. The two right-angle paths have the same length. The planner prefers an indoor path where available, then fewer obstructions. Trace bends for tray routes. Review crossings and verify both limits on site.</p></details>
   <p class="muted">Scroll to zoom. Drag empty space to pan. Esc cancels a tool. Ctrl+Z undoes edits. Changes save to the shared team project. Wait for Shared · Saved before closing.</p>
   <p class="muted">SignalPlan · Avantor wireless lab</p>`,
   )
@@ -1438,7 +1468,10 @@ async function action(cmd) {
         ' dimension' +
         (group.length > 1 ? 's' : '') +
         (evidence.blocked ? ' · NTS estimate' : evidence.scanEstimate ? ' · estimate' : '')
-      return setScale(one ? ref.ppm : evidence.ppm, source)
+      return setScale(
+        one ? ref.ppm : evidence.ppm,
+        group.some((r) => r.assumed) ? source + ' · estimate · assumes millimeters' : source,
+      )
     }
     case 'help':
       help()
@@ -1597,11 +1630,12 @@ async function action(cmd) {
       if (!d) return
       if (['sqft', 'sqm'].includes(s.unit)) {
         const r = s.pending.length === 2 ? box(...s.pending) : null
-        const squarePixels = r ? r.w * r.h : area(p.outline)
+        const squarePixels = r ? r.w * r.h : area(p.suggestions?.boundary || p.outline)
         if (squarePixels < 1) return notify('Select opposite corners of the room.')
         return setScale(Math.sqrt(squarePixels / (s.unit === 'sqft' ? d * 0.09290304 : d)), 'Area reference')
       }
-      const span = s.pending.length === 2 ? distance(...s.pending) : bounds(p.outline).w
+      const span =
+        s.pending.length === 2 ? distance(...s.pending) : bounds(p.suggestions?.boundary || p.outline).w
       return setScale(
         span / (d * { m: 1, ft: 0.3048, in: 0.0254, mm: 0.001 }[$('unit').value]),
         s.pending.length === 2 ? 'Two points' : 'Known width',

@@ -31,6 +31,10 @@ Distances, settings, CSV schedules and printed reports use feet. Areas use squar
 
 SignalPlan reads horizontal and vertical labels on your device when the sheet lacks a usable printed scale. On scanned warehouse plans it looks for a building boundary and separate rack rows. If enough independent lengths agree across both directions, check the estimated floor size and review the proposed APs. On a saved unscaled project, use **Auto-place APs** once a scale estimate is ready for a local preview or **Design & AI → Analyze this plan** for AI-assisted interpretation. **Quick guide** in the toolbar explains the steps at any time.
 
+On rotated drawings and site plans, SignalPlan checks printed spans in both directions. When at least four independent spans of different lengths agree but units are missing, it can offer a preview **assuming millimeters**. Review the size in feet, click **Review** to inspect the marked endpoints, and check the proposed outline against the exterior walls. A large shaded building can supply an initial outline. Use **Adjust boundary** if it includes a parking lot or misses a wing. If measurements disagree or the drawing has no usable scale, enter one known distance.
+
+**AI analysis complete** means the drawing has already been read. On a saved map with no APs, **Auto-place APs** uses the saved findings to preview a layout. **Analyze again with AI** sends a new request. Check the layout before applying it. Dashed lines compare two right-angle routes, preferring a path inside the outline where possible. Trace actual pathways in **Cabling**.
+
 ## Design and AI
 
 Open **Design & AI** for the facility type, primary devices, AP model, mounting height, minimum signal, maximum channel, rack load, coverage priority and secondary coverage goal. Changing facility or device populates editable starting estimates. Verify the actual radio and client settings. Rack load affects new rows. Existing rack rows keep their assigned losses unless you explicitly apply the new setting to all of them.

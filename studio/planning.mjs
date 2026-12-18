@@ -1,6 +1,6 @@
-import { balanceSpacing } from './balance.mjs?v=13'
+import { balanceSpacing } from './balance.mjs?v=15'
 import { scaleEvidence } from './dimensions.mjs'
-import { radio, optimize, cable, checkAll, survey } from './engine.mjs?v=13'
+import { radio, optimize, cable, checkAll, survey } from './engine.mjs?v=15'
 
 export function featureSelection(p) {
   const a = p.suggestions
