@@ -7,6 +7,33 @@ import { roomLabel, apLabel } from './map.mjs'
 import { ft, inFeet, squareFeet } from './units.mjs'
 import { scaleEvidence } from './dimensions.mjs'
 
+// A text selection released beyond a dialog can generate a click on its backdrop.
+// Only a gesture that starts and ends on the backdrop can dismiss a passive dialog.
+export function bindBackdrop(dialog, protectedDialog) {
+  let pointer = null
+  function outside(e) {
+    if (!dialog.open || e.target !== dialog) return false
+    const b = dialog.getBoundingClientRect()
+    return e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom
+  }
+  dialog.addEventListener('pointerdown', (e) => {
+    pointer = null
+    if (!e.isPrimary || e.button !== 0 || !outside(e)) return
+    if (protectedDialog()) e.preventDefault()
+    else pointer = e.pointerId
+  })
+  dialog.addEventListener('click', (e) => {
+    const startedOutside = pointer !== null && (e.pointerId == null || e.pointerId === pointer)
+    pointer = null
+    if (startedOutside && outside(e) && !protectedDialog()) dialog.close()
+  })
+  const reset = () => {
+    pointer = null
+  }
+  dialog.addEventListener('pointercancel', reset)
+  dialog.addEventListener('close', reset)
+}
+
 export const esc = (s) =>
   String(s ?? '').replace(
     /[&<>"']/g,

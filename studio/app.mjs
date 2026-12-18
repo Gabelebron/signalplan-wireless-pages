@@ -21,7 +21,22 @@ import {
 import { openPdf, mapFile, validate, scan, limits } from './imports.mjs'
 import { sample } from './sample.mjs'
 import { fitBox, svgContents, heatImage, apLabel, roomLabel } from './map.mjs'
-import { avantorLogo, panel, top, bars, esc, btn, tiny, note, head, icon, row, num, toolDefs } from './ui.mjs'
+import {
+  bindBackdrop,
+  avantorLogo,
+  panel,
+  top,
+  bars,
+  esc,
+  btn,
+  tiny,
+  note,
+  head,
+  icon,
+  row,
+  num,
+  toolDefs,
+} from './ui.mjs'
 import { inFeet, fromFeet } from './units.mjs'
 import { scaleEvidence, parseLength, uniqueReferences } from './dimensions.mjs'
 import { omitDimensionLines } from './sheet.mjs'
@@ -190,8 +205,9 @@ function saveProblem() {
       btn('json', 'Download', 'Export recovery file', 'wide'),
   )
 }
+const editingProject = () => modal.open && (incoming || $('projectForm'))
 window.addEventListener('beforeunload', (e) => {
-  if (writing || pendingWrite || managing) {
+  if (writing || pendingWrite || managing || editingProject()) {
     e.preventDefault()
     e.returnValue = ''
   }
@@ -706,10 +722,11 @@ function handleRemoteTrash() {
   const deleted = plans.find((r) => r.id === p.key)
   if (!deleted?.trashed) return
   const name = deleted.name
-  const keepImport =
-    modal.open && (incoming || $('design')?.dataset.importing === 'true' || modal.querySelector('.dropzone'))
+  const keepDialog =
+    editingProject() ||
+    (modal.open && ($('design')?.dataset.importing === 'true' || modal.querySelector('.dropzone')))
   emptyWorkspace()
-  if (keepImport) notify('A teammate moved the previous project to Trash.')
+  if (keepDialog) notify('A teammate moved the previous project to Trash.')
   else projects(false, `<span>A teammate moved <b>${esc(name)}</b> to Trash.</span>`, true, deleted)
 }
 async function migrate(id) {
@@ -767,6 +784,14 @@ function prepareName(exclude, submit) {
   input.focus()
   input.select()
 }
+function importStatus(text, scanning) {
+  const form = $('projectForm')
+  form.setAttribute('aria-busy', String(scanning))
+  for (const field of form.querySelectorAll('input, button[type="submit"]')) field.disabled = scanning
+  const hint = $('nameHint')
+  hint.textContent = text
+  hint.classList.toggle('duplicate', !scanning)
+}
 function releaseImport() {
   const job = incoming
   incoming = null
@@ -816,7 +841,7 @@ async function createImport(job, name, page) {
   if (!page || !account || incoming !== job || job.scanning) return
   job.scanning = true
   const { file, doc, copy, analysis } = job
-  busy(copy ? 'Opening shared project' : 'Scanning the drawing')
+  importStatus(copy ? 'Opening shared project…' : 'Scanning the drawing…', true)
   let result
   try {
     result = copy || (await mapFile(file, doc, page))
@@ -828,12 +853,15 @@ async function createImport(job, name, page) {
     }
     result.name = name
   } catch (e) {
-    if (incoming !== job) return
-    throw e
+    if (account && incoming === job && modal.open) {
+      importStatus(e.message || 'Could not read this drawing. Try again or choose a different file.', false)
+    }
+    return
   } finally {
-    if (incoming === job) incoming = null
-    doc?.loadingTask.destroy().catch(() => {})
+    job.scanning = false
+    if (incoming !== job) doc?.loadingTask.destroy().catch(() => {})
   }
+  releaseImport()
   openPlan(result, true)
   if (copy) return
   if (analysis) return analyzePlan(true)
@@ -1353,9 +1381,15 @@ async function action(cmd) {
 document.addEventListener('click', (e) => {
   const actionId = e.target.closest('[data-act]')?.dataset.act
   if (actionId) action(actionId).catch(fail)
-  if (e.target === modal && e.clientX !== 0) {
-    const b = modal.getBoundingClientRect()
-    if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) modal.close()
+})
+bindBackdrop(modal, () => editingProject() || managing || activeScan || $('design'))
+modal.addEventListener('cancel', (e) => {
+  if (!$('projectForm')) return
+  e.preventDefault()
+  if (!incoming?.scanning) {
+    $('nameHint').textContent = incoming
+      ? 'Use Cancel to discard this import.'
+      : 'Use Cancel to keep the original name.'
   }
 })
 modal.addEventListener('change', (e) => {
@@ -1369,9 +1403,10 @@ $('file').addEventListener('cancel', () => {
   importingDesign = null
 })
 modal.addEventListener('close', () => {
+  if (modal.open) return
   importingDesign = null
-  if (!modal.open && activeScan) activeScan.abort()
-  if (!modal.open) releaseImport()
+  activeScan?.abort()
+  releaseImport()
 })
 $('file').addEventListener('change', (e) => {
   const f = e.target.files[0]
@@ -1380,6 +1415,11 @@ $('file').addEventListener('change', (e) => {
 })
 document.addEventListener('dragover', (e) => {
   e.preventDefault()
+  if (!e.dataTransfer.types.includes('Files')) return
+  if (editingProject()) {
+    e.dataTransfer.dropEffect = 'none'
+    return
+  }
   stage.classList.add('dragover')
 })
 document.addEventListener('dragleave', (e) => {
@@ -1387,7 +1427,9 @@ document.addEventListener('dragleave', (e) => {
 })
 document.addEventListener('drop', (e) => {
   e.preventDefault()
+  if (!e.dataTransfer.types.includes('Files')) return
   stage.classList.remove('dragover')
+  if (editingProject()) return
   intake(e.dataTransfer.files[0]).catch(fail)
 })
 side.addEventListener('change', (e) => {

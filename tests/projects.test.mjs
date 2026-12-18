@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { suggestedName, nameForm, nameInUse, projectList, confirmTrash } from '../studio/catalog.mjs'
 import { listingPatch } from '../studio/projects.mjs'
+import { bindBackdrop } from '../studio/ui.mjs'
 
 const item = { id: 'floor-1', name: 'Main floor', revision: 6, aps: 12, walls: 17, updated: 1 }
 const bin = { ...item, id: 'floor-2', name: 'Annex', trashed: true }
@@ -31,6 +32,46 @@ test('import and rename prompt for a project name and escape filenames and proje
   assert.match(nameForm('Floor', { pages: 2 }), /PDF page/)
   assert.match(nameForm('Floor', { ai: true }), /Create &amp; analyze/)
   assert.match(nameForm('Floor', { rename: true }), /Save name/)
+})
+test('dragging a selection past the dialog edge and clicking outside a naming form keep it open', () => {
+  let editing = false
+  const modal = Object.assign(new EventTarget(), {
+    open: true,
+    getBoundingClientRect: () => ({ left: 420, right: 860, top: 220, bottom: 500 }),
+    close() {
+      this.open = false
+    },
+  })
+  bindBackdrop(modal, () => editing)
+  function fire(type, clientX, pointerId = 1) {
+    const event = Object.assign(new Event(type, { cancelable: true }), {
+      pointerId,
+      clientX,
+      clientY: 377,
+      isPrimary: true,
+      button: 0,
+    })
+    modal.dispatchEvent(event)
+    return event
+  }
+  fire('pointerdown', 703)
+  fire('click', 350)
+  assert.ok(modal.open)
+  editing = true
+  assert.ok(fire('pointerdown', 350).defaultPrevented)
+  fire('click', 350)
+  assert.ok(modal.open)
+  editing = false
+  fire('pointerdown', 350)
+  fire('pointercancel', 350)
+  fire('click', 350)
+  assert.ok(modal.open)
+  fire('pointerdown', 350)
+  fire('click', 350, 2)
+  assert.ok(modal.open)
+  fire('pointerdown', 350)
+  fire('click', 350)
+  assert.equal(modal.open, false)
 })
 test('only active projects have open, rename and delete controls', () => {
   const items = [item, bin]
