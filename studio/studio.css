@@ -2986,13 +2986,142 @@ dialog:has(.layoutReview) .modalBody {
   margin: 5px 0 0;
   color: #334e70;
 }
-.planActions.completed > button:first-child {
-  color: white;
-  border-color: #11655f;
-  background: #10716a;
+.previewTools {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-bottom: 10px;
 }
-.planActions.completed > button:first-child:hover {
-  background: #0a5954;
+.previewTools .previewTabs {
+  margin: 0;
+}
+.previewRooms {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+}
+.previewRooms button {
+  min-height: 37px;
+  border-radius: 10px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: #125955;
+  border-color: #b1d9d4;
+  background: #f2fcfa;
+}
+.previewRooms button:hover {
+  background: #daf4ee;
+}
+.previewRooms [data-act='previewRoomStop'] {
+  color: #944509;
+  background: #fff8ed;
+  border-color: #efd2b6;
+}
+.previewRooms .tiny {
+  width: 35px;
+  padding: 0;
+}
+.previewInfo .sameLayout {
+  margin: 0 0 10px;
+  color: #536986;
+}
+.layoutActions {
+  display: grid;
+  gap: 9px;
+}
+.layoutStatus {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #4d627e;
+  font-size: 12px;
+}
+.layoutStatus b {
+  color: #17395c;
+  font-size: 13px;
+}
+.layoutActions > .wide,
+.layoutActions .split,
+.roomActions .split {
+  margin: 0;
+}
+.layoutActions > .wide {
+  min-height: 40px;
+  font-size: 14px;
+}
+.layoutActions .split button,
+.roomActions .split button {
+  color: #115954;
+  background: #f0fbf9;
+  border: 1px solid #add9d4;
+  min-height: 38px;
+  gap: 7px;
+  padding: 5px;
+}
+.layoutActions .split button:hover,
+.roomActions .split button:hover {
+  background: #daf4ee;
+}
+.roomActions .split {
+  margin-bottom: 10px;
+}
+@media (max-width: 860px) {
+  .previewTools {
+    margin-bottom: 6px;
+    gap: 5px;
+  }
+  .previewRooms button {
+    min-height: 32px;
+    font-size: 12px;
+    padding: 3px 12px;
+  }
+  .layoutActions {
+    gap: 6px;
+  }
+  .layoutActions:has(.layoutStatus) {
+    display: flex;
+    align-items: stretch;
+  }
+  .layoutActions .layoutStatus {
+    display: none;
+  }
+  .layoutActions .split {
+    flex: 1.32;
+    gap: 4px;
+  }
+  .layoutActions button,
+  .layoutActions .split button {
+    min-height: 38px;
+    font-size: 12px;
+    padding: 4px;
+  }
+  .layoutActions .wide {
+    flex: 1;
+    width: auto;
+  }
+}
+@media (max-width: 510px) {
+  .layoutActions .ico {
+    display: none;
+  }
+  .previewTools {
+    flex-direction: column;
+  }
+  .previewRooms {
+    width: 100%;
+  }
+  .previewRooms button:not(.tiny) {
+    min-width: 106px;
+  }
+  .previewInfo .densityOptions button {
+    min-height: 31px;
+  }
+  .previewInfo .densityOptions {
+    margin: 4px 0 7px;
+  }
 }
 .planActions {
   display: flex;

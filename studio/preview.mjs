@@ -49,12 +49,19 @@ function densityPanel(preview, original) {
   const comparison = original.aps.length
     ? `<span>Saved · ${original.aps.length} AP${original.aps.length === 1 ? '' : 's'}</span>`
     : ''
-  const controls = choices?.standard
-    ? `<div class="densityTitle"><b>AP density</b>${comparison}</div>
+  const goal = floor.cfg.redundancy === 'dual' ? 'dual' : 'single'
+  const controls =
+    choices?.standard && choices?.balanced
+      ? `<div class="densityTitle"><b>AP layout</b>${comparison}</div>
     <div class="densityOptions" role="group" aria-label="AP density">
       ${['balanced', 'standard'].map((key) => btn('density:' + key, '', `${key === 'balanced' ? 'Balanced' : 'Standard'} <strong>${choices[key].aps.length}</strong>`, '', `aria-pressed="${density === key}" ${marking ? 'disabled' : ''}`)).join('')}
+    </div>
+    ${preview.sameLayout ? '<p class="sameLayout">Both layouts use the same APs and locations on this map.</p>' : ''}
+    <div class="densityTitle"><b>Coverage goal</b><span>At ${floor.cfg.target} dBm</span></div>
+    <div class="densityOptions" role="group" aria-label="Coverage goal">
+      ${['single', 'dual'].map((key) => btn('goal:' + key, '', key === 'dual' ? '2 APs' : '1 AP', '', `aria-pressed="${goal === key}" ${marking ? 'disabled' : ''}`)).join('')}
     </div>`
-    : ''
+      : ''
   if (!pair && !controls) return ''
   return `<section class="densityPanel">${controls}
     <div class="densityReadout" aria-live="polite">
@@ -91,7 +98,7 @@ export function layoutReview(original, preview, before) {
       : view === 'cabling'
         ? hasRooms
           ? 'Dashed lines are estimated routes. Select an AP after applying to trace its route.'
-          : 'Mark an MDF to calculate cable runs.'
+          : 'Select Add MDF or Add IDF, then click its location on the map.'
         : 'Estimated 5 GHz signal at ' + c.target + ' dBm · Red areas are below target.'
   const details =
     (before ? row('Current coverage', percent(before.primary, before.n)) : '') +
@@ -131,14 +138,20 @@ export function layoutReview(original, preview, before) {
       : '')
   return `<div class="layoutReview">
     <div class="previewStage">
-      <div class="previewTabs">${tabs}</div>
+      <div class="previewTools">
+        <div class="previewTabs">${tabs}</div>
+        <div class="previewRooms" role="group" aria-label="Equipment rooms">
+          ${marking ? btn('previewRoomStop', 'X', 'Cancel ' + marking) : btn('previewRoom:MDF', 'Server', 'Add MDF') + btn('previewRoom:IDF', 'Network', 'Add IDF')}
+          ${preview.extraRooms.length && !marking ? btn('undoPreviewRoom', 'Undo2', '', 'tiny', 'aria-label="Undo last room" title="Undo last room"') : ''}
+        </div>
+      </div>
       ${previewDrawing(preview)}
       <div class="previewCaption" role="status">${icon(marking ? 'MousePointer2' : 'Info', 15)}${esc(error || message)}</div>
     </div>
     <div class="previewSide">
       <div class="previewInfo">
         <div class="previewModel">Aruba ${esc(c.model)} · ${esc(mapTitle(p))}</div>
-        <div class="previewMetrics"><div><strong>${n}</strong>Proposed APs</div><div><strong>${signal}</strong>Est. coverage</div></div>
+        <div class="previewMetrics" aria-live="polite"><div><strong>${n}</strong>Proposed APs</div><div><strong>${signal}</strong>Est. coverage</div></div>
         ${estimate?.assumed || /assumes millimeters/i.test(p.source) ? note('Assuming millimeters · ' + sizeText(p) + '. Verify a printed distance and the outline before applying.', 'warn') : ''}
         ${densityPanel(preview, original)}
         <div class="roomCheck">
@@ -161,16 +174,8 @@ export function layoutReview(original, preview, before) {
                 ? crossing + (crossing === 1 ? ' route crosses' : ' routes cross') + ' walls or racks. '
                 : '') +
               'Check the actual pathways on site.</p>'
-            : '<b>Where is your MDF?</b><p>Mark it to see cable lengths and update AP locations, or add it later in Cabling.</p>'
+            : '<b>Equipment rooms</b><p>Use Add MDF or Add IDF above the map to check cable runs. You can mark either room first.</p>'
         }
-        ${
-          marking
-            ? btn('previewRoomStop', 'X', 'Stop placing ' + marking, 'wide')
-            : hasRooms
-              ? btn('previewRoom:IDF', 'Network', 'Add IDF', 'wide')
-              : btn('previewRoom:MDF', 'Server', 'Place MDF on map', 'wide')
-        }
-        ${preview.extraRooms.length ? btn('undoPreviewRoom', 'Undo2', 'Undo last room', 'link') : ''}
         </div>
         <div class="previewScale">
         ${row('Floor estimate', sizeText(p))}
@@ -181,6 +186,7 @@ export function layoutReview(original, preview, before) {
         <div class="previewLinks">${btn('reviewScale', 'Ruler', 'Check scale', 'link')}${original.suggestions ? btn('reviewFeatures', 'Layers', 'Review features', 'link') : ''}</div>
         </div>
         ${warning}
+        <details class="previewDetails"><summary>How do the layouts differ?</summary><p>Standard shows the initial placement. Balanced spreads close pairs and removes APs where coverage allows. The coverage goal asks for one or two APs at the target signal in each location. Check the predicted percentages before applying.</p></details>
         <details class="previewDetails"><summary>Planning details</summary>${details}</details>
         ${reviewNotes(p, false)}
       </div>

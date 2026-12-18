@@ -117,14 +117,15 @@ test('the dual goal protects both signals at each sample, including priority are
   compareCoverage(standard.stats, result.stats, 2)
 })
 
-test('a single mount stays in place with no redundant choice in the preview', () => {
+test('both layouts remain discoverable when their placements are identical', () => {
   const p = makePlan('Office', 85, 90)
   p.ppm = 10
   const proposal = calculateLayout(p)
   assert.equal(proposal.floor.aps.length, 1)
-  assert.equal(selectDensity(proposal, 'standard').density, 'balanced')
-  assert.doesNotMatch(
-    layoutReview(p, { ...proposal, view: 'coverage', extraRooms: [] }, null),
-    /density:standard/,
-  )
+  assert.equal(selectDensity(proposal, 'standard').density, 'standard')
+  assert.equal(proposal.sameLayout, true)
+  const html = layoutReview(p, { ...proposal, view: 'coverage', extraRooms: [] }, null)
+  assert.match(html, /density:standard/)
+  assert.match(html, /density:balanced/)
+  assert.match(html, /Both layouts use the same APs/)
 })

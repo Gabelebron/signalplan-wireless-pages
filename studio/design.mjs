@@ -13,7 +13,7 @@ import {
 } from './preferences.mjs'
 import { limits } from './imports.mjs'
 import { paired } from './analysis.mjs'
-import { readyForPreview } from './planning.mjs'
+import { hasAnalysis, readyForPreview } from './planning.mjs'
 import { admin, hosted } from './team.mjs'
 import { hosting } from './relay.mjs'
 import { inFeet, fromFeet } from './units.mjs'
@@ -86,8 +86,8 @@ export function designForm(p) {
   ${send ? `<p class="disclose">AI analysis sends the current map image, these settings and instructions to OpenAI through the team service. Only send approved plans. API charges apply.</p>` : ''}
   <div class="designFoot">
     ${btn('saveDesign', 'Check', 'Save design', send ? '' : 'primary')}
-    ${readyForPreview(p) ? btn('previewDesign', 'Radio', 'Preview without AI', send ? '' : 'outline') : ''}
-    ${send ? btn('analyzeDesign', 'Sparkles', 'Analyze with AI', 'ai') : ''}
+    ${readyForPreview(p) ? btn('previewDesign', 'Radio', hasAnalysis(p) ? (p.aps.length ? 'Compare layouts' : 'Review layout') : 'Preview without AI', send ? '' : 'outline') : ''}
+    ${send ? btn('analyzeDesign', 'Sparkles', hasAnalysis(p) ? 'Analyze again with AI' : 'Analyze with AI', 'ai') : ''}
   </div></div>`
 }
 

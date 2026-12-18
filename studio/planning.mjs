@@ -38,12 +38,18 @@ export function withFeatures(p, selection = featureSelection(p)) {
   return plan
 }
 
+export const hasAnalysis = (p) => Boolean(p.analyzedAt || p.suggestions?.ai || Array.isArray(p.review))
 export function readyForPreview(p) {
   return !!(p.ppm || scaleEvidence(p)?.canPreview)
 }
 
-export function prepareLayout(p, selection) {
+// Only resume an unfinished analysis. Opening an applied layout must never replace its APs.
+export function pendingLayout(p) {
+  return !!(p.image && !p.aps.length && hasAnalysis(p) && readyForPreview(p))
+}
+export function prepareLayout(p, selection, goal) {
   const plan = withFeatures(p, selection)
+  if (goal === 'dual' || goal === 'single') plan.cfg = { ...plan.cfg, redundancy: goal }
   if (!plan.ppm) {
     const ev = scaleEvidence(p)
     if (!ev?.canPreview) return null
@@ -67,12 +73,16 @@ export function calculateLayout(plan) {
     return { aps, stats, wires: aps.map((a) => cable(plan, a)), issues: checkAll(plan) }
   }
   const original = evaluate(floor.aps, originalStats)
-  const choices = { balanced: original }
-  if (balanced !== floor.aps) {
-    choices.balanced = evaluate(balanced, survey({ ...floor, aps: balanced }))
-    choices.standard = original
+  // Both modes stay selectable even if the solver found no safe change.
+  const sameLayout = balanced === floor.aps
+  const choices = {
+    standard: original,
+    balanced: sameLayout ? original : evaluate(balanced, survey({ ...floor, aps: balanced })),
   }
-  return selectDensity({ floor, choices, unwired: proposed.unwired }, 'balanced')
+  const matchesSaved = (aps) =>
+    aps.length === plan.aps.length && aps.every((q, i) => q.x === plan.aps[i].x && q.y === plan.aps[i].y)
+  const mode = plan.layoutDensity ?? (!sameLayout && matchesSaved(original.aps) ? 'standard' : 'balanced')
+  return selectDensity({ floor, choices, sameLayout, unwired: proposed.unwired }, mode)
 }
 
 // Both previews come from the same floor. Changing density never requests a
@@ -80,5 +90,5 @@ export function calculateLayout(plan) {
 export function selectDensity(proposal, mode) {
   const density = mode === 'standard' && proposal.choices.standard ? 'standard' : 'balanced'
   const { aps, ...metrics } = proposal.choices[density]
-  return { ...proposal, ...metrics, density, floor: { ...proposal.floor, aps } }
+  return { ...proposal, ...metrics, density, floor: { ...proposal.floor, aps, layoutDensity: density } }
 }

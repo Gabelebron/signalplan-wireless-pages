@@ -64,6 +64,8 @@ import {
   nextRoom,
   prepareLayout,
   readyForPreview,
+  hasAnalysis,
+  pendingLayout,
   withFeatures,
 } from './planning.mjs'
 import { layoutReview } from './preview.mjs'
@@ -442,6 +444,7 @@ function setScale(ppm, source) {
     if (p.image && !p.aps.length) home()
     else afterScale()
   })
+  if (pendingLayout(p) || s.previewFor === p) return autoPlan().catch(fail)
   notify('Scale applied. Distances updated.')
 }
 function checkInput(id) {
@@ -484,7 +487,9 @@ function addPoint(q) {
       t +
         ' added. ' +
         (!p.aps.length
-          ? 'Add more rooms or choose an analysis.'
+          ? hasAnalysis(p)
+            ? 'Review the layout to see cable runs.'
+            : 'Add more rooms or choose an analysis.'
           : !p.ppm
             ? 'Set the scale to check runs.'
             : 'Cable runs recalculated.'),
@@ -569,7 +574,7 @@ function calculateInBackground(plan, signal) {
       }
     }
     try {
-      worker = new Worker(new URL('./placement-worker.mjs?v=15', import.meta.url), { type: 'module' })
+      worker = new Worker(new URL('./placement-worker.mjs?v=16', import.meta.url), { type: 'module' })
       signal.addEventListener('abort', cancel, { once: true })
       worker.onmessage = ({ data }) => finish(data.layout, data.error)
       worker.onerror = (e) => {
@@ -583,14 +588,18 @@ function calculateInBackground(plan, signal) {
   })
 }
 function drawPreview() {
-  dialog('Review proposed layout', layoutReview(p, preview, s.stats))
+  dialog(hasAnalysis(p) ? 'Review layout' : 'Review proposed layout', layoutReview(p, preview, s.stats))
 }
-async function autoPlan(extraRooms, view = 'coverage') {
+async function autoPlan(extraRooms, view = 'coverage', goal) {
   const base = p
-  if (!extraRooms) extraRooms = s.previewFor === p ? s.previewRooms : []
+  const previous = preview?.base === base ? preview : null
+  const resume = s.previewFor === base ? s.previewOptions : null
+  const preference = previous?.density ?? resume?.density
+  if (!extraRooms) extraRooms = resume?.rooms || []
+  goal ??= previous?.floor.cfg.redundancy ?? resume?.goal
   s.previewFor = null
-  s.previewRooms = []
-  const plan = prepareLayout(base, s.reviewFor === base.suggestions && base.suggestions ? s : undefined)
+  s.previewOptions = null
+  const plan = prepareLayout(base, s.reviewFor === base.suggestions && base.suggestions ? s : undefined, goal)
   if (!plan) {
     setTool('scale')
     return notify('Confirm one printed distance before placing APs.')
@@ -649,12 +658,10 @@ async function autoPlan(extraRooms, view = 'coverage') {
         btn('close', 'ArrowLeft', 'Review plan', 'wide'),
     )
   }
-  const preference = preview?.base === base ? preview.preference : 'balanced'
-  showDensity({ ...proposal, base, view, extraRooms }, preference)
+  showDensity({ ...proposal, base, view, extraRooms }, preference ?? proposal.density)
 }
 function showDensity(proposal, preference) {
   preview = selectDensity(proposal, preference)
-  preview.preference = preference
   preview.heat = heatImage(preview.stats, preview.floor.cfg.target)
   preview.error = ''
   drawPreview()
@@ -683,7 +690,10 @@ async function openShared(id, ready = false) {
     const item = await readFloor(id, (text) => {
       status.textContent = 'Checking saved analysis on this device · ' + text
     })
-    if (token === loadGeneration && account) openPlan(item.plan, false, item.revision)
+    if (token === loadGeneration && account) {
+      openPlan(item.plan, false, item.revision)
+      if (pendingLayout(p)) await autoPlan().catch(fail)
+    }
   } finally {
     switching = false
   }
@@ -1209,7 +1219,7 @@ async function analyzePlan(ai) {
           p.analyzedAt = Date.now()
         })
       if (readyForPreview(p)) {
-        if (ai) return await autoPlan().catch(fail)
+        if (ai || pendingLayout(p)) return await autoPlan().catch(fail)
         return notify('No new dimensions. Your existing measurements are available.')
       }
       setTool('scale')
@@ -1239,11 +1249,11 @@ async function analyzePlan(ai) {
       }
       s.readNote = result.references.length
         ? readyForPreview(p)
-          ? 'Select a dimension to inspect its endpoints, or choose Auto-place APs to review the estimate.'
+          ? 'Select a dimension to inspect its endpoints before applying the layout.'
           : 'Select a dimension to inspect its endpoints. Confirm the scale before planning.'
         : 'Choose a printed length or mark a reference on the drawing.'
     })
-    if (ai && readyForPreview(p)) {
+    if ((ai && readyForPreview(p)) || pendingLayout(p)) {
       await autoPlan().catch(fail)
     } else
       notify(
@@ -1270,13 +1280,13 @@ function help() {
     `<ol class="quickGuide">
   <li><b>Choose the drawings.</b> Use Import plan or drop files on the workspace. Name the project or select an existing one. Give each floor or building a map name. Choose Save &amp; measure to read dimensions on this device. AI stays off.</li>
   <li><b>Mark your rooms.</b> Choose Add MDF or Add IDF and click the map. Repeat for each room. Use Maps to switch floors or Add map to bring in another drawing. You can leave and return at any time after Shared · Saved.</li>
-  <li><b>Choose how to plan each map.</b> Edit settings if needed. Analyze with AI sends the open drawing, settings and instructions to OpenAI and can incur charges. Auto-place APs uses local calculations only. Both check cable reach from the rooms on this map.</li>
+  <li><b>Analyze a map.</b> Analyze with AI sends this drawing, settings and instructions to OpenAI and can incur charges. A layout opens as soon as measurements are ready. Use Design & AI to run a new analysis if needed.</li>
   <li><b>Check the scale.</b> D1, D2 and similar tags identify measurements. When enough agree, a preview opens automatically after AI analysis. If asked for a distance, select a printed length and check the two endpoints, or click two points and enter the distance in feet.</li>
-  <li><b>Compare layouts.</b> Balanced checks for APs that can be removed or spaced farther apart while keeping the same floor points at your target. When a second layout is available, select Standard to compare. Check how much of the floor reaches two APs. You can switch without another AI request.</li>
-  <li><b>Check the preview.</b> Blue circles are APs. Use Drawing to inspect walls and rack rows. Select Place MDF on map and click your equipment room. The preview recalculates locations and cable runs. Add an IDF where needed.</li>
+  <li><b>Compare layouts.</b> Standard shows the initial design. Balanced tries to reduce the AP count and spread out close pairs. Choose a goal of one or two APs at each location. The 2+ APs figure shows the estimated area served by two or more APs at your signal target. Compare layouts reopens these controls without an AI request.</li>
+  <li><b>Check the preview.</b> Blue circles are APs. Use Drawing to inspect walls and rack rows. Choose Add MDF or Add IDF and click its location on the map. Repeat for additional rooms. The preview recalculates APs and cable runs.</li>
   <li><b>Save the layout.</b> Choose Apply estimate or Apply layout. Coverage shows estimated signal. Cabling lists runs in feet. Click a run to trace tray bends and check allowances. Verify scale, mount heights, coverage and routes on site.</li>
-  <li><b>Make changes.</b> Auto-place APs previews the whole floor without a new AI request. Add one AP manually waits for a map click. Manually placed or moved APs stay pinned until you unpin them.</li></ol>
-  <details><summary>Why are there no APs yet?</summary><p>Wait for the scan to finish. If AI analysis is complete, choose Auto-place APs to use the saved results without another AI request. Check the estimated size and the building outline before applying. If the scale is uncertain, zoom to a long printed distance, click its two endpoints, enter the length in feet and choose Use distance. Adding an MDF locates the cable origin. Apply the preview to see the APs in Coverage and runs in Cabling.</p></details>
+  <li><b>Make changes.</b> After applying, choose Add IDF to mark another room. Cable lengths update and AP locations stay put. Use Compare layouts to review a new placement. Add one AP manually waits for a map click. Manually placed or moved APs stay pinned until you unpin them.</li></ol>
+  <details><summary>Why are there no APs yet?</summary><p>Wait for the scan to finish. After AI analysis the preview opens automatically. If you closed it, choose Review layout. Check the estimated size and the building outline before applying. If the scale is uncertain, zoom to a long printed distance, click its two endpoints, enter the length in feet and choose Use distance. Adding an MDF locates the cable origin. Apply the preview to see the APs in Coverage and runs in Cabling.</p></details>
   <details><summary>What the measurements mean</summary><p>On drawings without units, several spans in both directions can support a preview assuming millimeters. Verify the units and a known distance first. The spread compares the largest and smallest scale estimates in a matching group. It does not measure real-world accuracy. Printed dimensions can differ from a drawing marked NTS (not to scale). Verify a long reference on site. Selecting a numbered length zooms to its endpoints.</p></details>
   <details><summary>How signal estimates work</summary><p>A 5.2 GHz log-distance model uses the lower of AP transmit power and client EIRP, plus AP gain, minus reserve, 46.77 dB at 3.28 ft, distance loss and barrier losses. Distance includes the height difference. Path loss grows by 10 × n × log₁₀(distance in feet / 3.28084).</p>
   <p>AP-635 and AP-565EX use published 5 GHz peak gains. AP-634 needs an external gain after cable loss. Peak gain in every direction is optimistic. This model has no 3D antenna patterns, stock database, interference or capacity simulation.</p>
@@ -1327,7 +1337,7 @@ async function action(cmd) {
       if (id === 'designConnection') return aiDialog()
       if (id === 'analyzeDesign') return analyzePlan(true)
       modal.close()
-      if (id === 'previewDesign') return autoPlan()
+      if (id === 'previewDesign' || pendingLayout(p)) return autoPlan()
       notify('Design updated. Preview APs to replan unpinned locations.')
       return
     }
@@ -1558,8 +1568,15 @@ async function action(cmd) {
     case 'fit':
       fit()
       break
+    case 'layouts':
     case 'auto':
       return autoPlan()
+    case 'goal':
+      if (!preview || preview.base !== p || preview.marking || !['single', 'dual'].includes(arg)) return
+      if ((preview.floor.cfg.redundancy || 'single') === arg) return
+      await autoPlan(preview.extraRooms, preview.view, arg)
+      modal.querySelector('[data-act="goal:' + arg + '"]')?.focus({ preventScroll: true })
+      return
     case 'density':
       if (!preview || preview.base !== p || preview.marking || !['balanced', 'standard'].includes(arg)) return
       showDensity(preview, arg)
@@ -1578,10 +1595,14 @@ async function action(cmd) {
       return
     case 'reviewFeatures':
     case 'reviewScale':
-      if (preview?.base === p && preview.extraRooms.length) {
+      if (preview?.base === p) {
         s.previewFor = p
-        s.previewRooms = preview.extraRooms
-        notify('Your room will be included in the next preview.')
+        s.previewOptions = {
+          rooms: preview.extraRooms,
+          goal: preview.floor.cfg.redundancy,
+          density: preview.density,
+        }
+        if (preview.extraRooms.length) notify('Your room will be included in the next preview.')
       }
       modal.close()
       if (id === 'reviewScale') return setTool('scale')
@@ -1611,8 +1632,8 @@ async function action(cmd) {
         p.aps.length +
           ' APs applied. ' +
           (p.rooms.length
-            ? 'Use Coverage or Cabling to inspect the layout.'
-            : 'Mark an MDF in Cabling to check cable lengths.'),
+            ? 'Use Add IDF to mark another room.'
+            : 'Choose Add MDF or Add IDF to check cable lengths.'),
       )
     }
     case 'useHint':

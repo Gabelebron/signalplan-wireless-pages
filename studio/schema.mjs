@@ -52,6 +52,7 @@ export function validate(p) {
   if (p.projectId !== undefined) assert(validId(p.projectId))
   if (p.mapName !== undefined)
     assert(typeof p.mapName === 'string' && p.mapName.trim().length > 0 && p.mapName.length <= 120)
+  if (p.layoutDensity !== undefined) assert(['balanced', 'standard'].includes(p.layoutDensity))
   if (p.analyzedAt !== undefined)
     assert(Number.isSafeInteger(p.analyzedAt) && range(p.analyzedAt, 1, 8640000000000000))
   if (p.review !== undefined) list(p.review, 8, (t) => typeof t === 'string' && t.length <= 220)

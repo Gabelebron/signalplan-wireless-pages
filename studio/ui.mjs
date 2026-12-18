@@ -7,7 +7,7 @@ import { limits } from './imports.mjs'
 import { roomLabel, apLabel } from './map.mjs'
 import { ft, inFeet, squareFeet } from './units.mjs'
 import { scaleEvidence } from './dimensions.mjs'
-import { readyForPreview } from './planning.mjs'
+import { readyForPreview, hasAnalysis, pendingLayout } from './planning.mjs'
 
 // A text selection released beyond a dialog can generate a click on its backdrop.
 // Only a gesture that starts and ends on the backdrop can dismiss a passive dialog.
@@ -181,6 +181,7 @@ function auto(p, s) {
     return primary('tool:scale', p.scaleHint?.ratio ? 'Review scale' : 'Confirm a distance', 'Ruler')
   if (p.cfg.model === 'AP-634' && p.cfg.gain == null)
     return primary('settings', 'Set antenna gain', 'SlidersHorizontal')
+  if (hasAnalysis(p)) return primary('layouts', p.aps.length ? 'Compare layouts' : 'Review layout', 'Layers')
   return primary('auto', 'Auto-place APs', 'Radio')
 }
 function aiStatus(p) {
@@ -211,26 +212,33 @@ function findings(p) {
     .map(([n, one, many]) => n + ' ' + (n === 1 ? one : many))
     .join(' · ')
 }
+function roomShortcuts(p) {
+  return hasAnalysis(p) && !!p.aps.length
+}
 function planActions(p, s) {
+  if (hasAnalysis(p)) {
+    const caption =
+      p.layoutDensity === 'standard'
+        ? 'Standard'
+        : p.layoutDensity === 'balanced'
+          ? 'Balanced'
+          : 'Saved layout'
+    const goal = p.cfg.redundancy === 'dual' ? '2 APs' : '1 AP'
+    return foot(`<div class="layoutActions">
+      ${roomShortcuts(p) ? `<div class="layoutStatus"><b>${caption}</b><span>${p.aps.length} AP${p.aps.length === 1 ? '' : 's'} · Goal ${goal}</span></div>` : ''}
+      ${auto(p, s)}
+      ${roomShortcuts(p) ? roomControls() : ''}
+    </div>`)
+  }
   if (!p.image) return foot(auto(p, s))
   const ready = readyForPreview(p) && !(p.cfg.model === 'AP-634' && p.cfg.gain == null)
   const local = ready
     ? btn('auto', 'Radio', 'Auto-place APs <small>No AI</small>', 'wide localAP')
     : auto(p, s)
-  const done = !!p.analyzedAt
-  const ai = btn(
-    'analyzeMap',
-    'Sparkles',
-    done ? 'Analyze again with AI' : 'Analyze with AI',
-    done ? 'wide' : 'wide ai',
-  )
+  const ai = btn('analyzeMap', 'Sparkles', 'Analyze with AI', 'wide ai')
   const disclosure = s.aiConnected
     ? 'OpenAI receives this map, settings and notes. API charges apply.'
     : 'Team AI is offline. Select Analyze with AI to check the connection.'
-  if (done)
-    return foot(
-      `<div class="planActions completed">${local}${ai}<small>${s.aiConnected ? 'Only a new AI analysis sends this map to OpenAI and incurs API charges.' : disclosure}</small></div>`,
-    )
   return foot(`<div class="planActions">${ai}<small>${disclosure}</small>${local}</div>`)
 }
 
@@ -253,7 +261,7 @@ function setupPanel(p, s) {
           ? p.ppm && !/estimate/i.test(p.source)
             ? esc(p.source)
             : 'Estimated size · verify a known length'
-          : p.analyzedAt
+          : hasAnalysis(p)
             ? 'One known distance is needed to place APs. Choose Set scale and click both ends of that distance.'
             : 'You can mark rooms now. Use AI to look for dimensions or enter one known length.'
   const rooms = p.rooms
@@ -267,7 +275,7 @@ function setupPanel(p, s) {
     content(
       `
     <div class="mapSetup">
-      ${p.analyzedAt ? `<div class="analysisDone"><strong>${icon('CircleCheck', 16)} AI analysis complete</strong>${findings(p) ? '<p>' + findings(p) + '</p>' : ''}<p>${ready ? 'Choose Auto-place APs to preview the saved analysis.' : 'Set the scale to continue with these results.'}</p></div>` : ''}
+      ${hasAnalysis(p) ? `<div class="analysisDone"><strong>${icon('CircleCheck', 16)} AI analysis complete</strong>${findings(p) ? '<p>' + findings(p) + '</p>' : ''}<p>${ready ? 'Review your layout, compare AP counts or add equipment rooms.' : 'Confirm one distance to open the layout automatically.'}</p></div>` : ''}
       <div class="setupMeasure ${ready ? '' : 'pending'}">
         <div>${icon(ready ? 'CircleCheck' : 'Ruler', 16)}<b>${references ? references + (references === 1 ? ' dimension' : ' dimensions') + ' found' : ready ? 'Scale available' : 'Measurement check'}</b>
         ${btn('tool:scale', '', ready ? 'Review' : 'Set scale', 'link')}</div>
@@ -300,8 +308,8 @@ function nextStep(p, s) {
     text,
     action = ''
   if (!ready) {
-    title = p.analyzedAt ? 'AI finished · Scale needed' : 'Confirm one distance'
-    text = p.analyzedAt
+    title = hasAnalysis(p) ? 'AI finished · Scale needed' : 'Confirm one distance'
+    text = hasAnalysis(p)
       ? (findings(p) ? findings(p) + '. ' : '') +
         'AP placement is paused. Click both ends of a known distance, enter the length in feet, then choose Use distance. Your analysis is saved.'
       : p.references?.length
@@ -311,16 +319,16 @@ function nextStep(p, s) {
     title = 'Enter antenna gain'
     text = 'The AP-634 uses an external antenna. Enter its gain after cable loss in Planning settings.'
   } else if (!p.aps.length) {
-    title = p.analyzedAt
+    title = hasAnalysis(p)
       ? 'AI analysis complete'
       : p.rooms.length
         ? 'Equipment rooms marked'
         : 'Set up this floor'
-    text = p.analyzedAt
-      ? 'Auto-place APs previews the saved analysis without another AI request.'
+    text = hasAnalysis(p)
+      ? 'Review your layout to compare Balanced and Standard, change the coverage goal or add an IDF.'
       : 'Mark all your rooms first. Choose Analyze with AI to read the drawing or Auto-place APs to use existing measurements.'
     if (p.image) action = btn('setup', 'Layers', 'Map setup', 'wide')
-  } else if (!p.rooms.length && wired) {
+  } else if (!p.rooms.length && wired && !roomShortcuts(p)) {
     title = 'Where is your MDF?'
     text = 'Select Add MDF and click its location on the floor. The cable schedule will update for every AP.'
     action = primary('tool:MDF', 'Add MDF', 'Server')
@@ -341,7 +349,9 @@ export function cableSummary(p, s) {
   const near = s.wires.filter((w) => w?.status === 'near').length
   const over = p.aps.length - ok
   return !p.rooms.length
-    ? noRoom()
+    ? roomShortcuts(p)
+      ? note('Add an MDF or IDF below to see cable lengths.')
+      : noRoom()
     : !p.aps.length || !p.ppm
       ? row('Equipment rooms', p.rooms.length)
       : `<div class="checkline ${over ? 'alert' : near ? 'amber' : ''}">${icon(over || near ? 'TriangleAlert' : 'CircleCheck', 19)}<span>${over ? over + ' over limit' : near ? near + ' near limit' : 'All runs within limits'}</span><b>${ok}/${p.aps.length}</b></div>` +
@@ -400,7 +410,7 @@ function overview(p, s) {
         ) +
         sect(
           'Cable runs',
-          cableSummary(p, s),
+          cableSummary(p, s) + (p.rooms.length && !roomShortcuts(p) ? roomControls() : ''),
           tabButton('view:cabling', 'Details ' + icon('ChevronRight', 13)),
         ) +
         (p.image ? row('OpenAI', esc(aiStatus(p))) : '') +
@@ -435,7 +445,11 @@ function cabling(p, s) {
         ) +
         sect(
           'Equipment rooms',
-          roomControls() +
+          (roomShortcuts(p)
+            ? !p.rooms.length
+              ? note('Add an MDF or IDF below to start the cable schedule.')
+              : ''
+            : roomControls()) +
             p.rooms
               .map((r, i) =>
                 btn(
@@ -520,7 +534,11 @@ function assumptions(p, s, cableOnly = false) {
                 btn('help', 'BookOpen', 'How estimates work', 'wide'),
             ),
     ) +
-    foot(primary('home', 'Done', 'Check'))
+    foot(
+      !cableOnly && pendingLayout(p) && (c.model !== 'AP-634' || c.gain != null)
+        ? auto(p, s)
+        : primary('home', 'Done', 'Check'),
+    )
   )
 }
 function drawingPanel(p, s) {
@@ -572,7 +590,10 @@ function drawingPanel(p, s) {
               'wide',
             ),
         ) +
-        sect('Place equipment', roomControls() + btn('tool:aps', 'Wifi', 'Add one AP manually', 'wide')) +
+        sect(
+          'Place equipment',
+          (roomShortcuts(p) ? '' : roomControls()) + btn('tool:aps', 'Wifi', 'Add one AP manually', 'wide'),
+        ) +
         note('Click any wall, rack or marker to inspect it. Drag APs and rooms to move them.'),
     ) +
     planActions(p, s)
@@ -685,7 +706,7 @@ function scalePanel(p, s) {
         ),
     ) +
     foot(
-      !s.pending.length && p.image && !p.aps.length && p.analyzedAt && readyForPreview(p)
+      !s.pending.length && pendingLayout(p)
         ? auto(p, s)
         : !s.pending.length && p.image && !p.aps.length
           ? primary('setup', 'Back to map setup', 'ArrowLeft')
@@ -782,11 +803,13 @@ function toolPanel(p, s) {
   const message = {
     MDF: 'Click the map once to mark the main equipment room. Each AP uses the nearest room by estimated cable length.',
     IDF: 'Click the map to mark an additional equipment room. Unassigned APs use the shortest estimated run.',
-    aps: 'Click the map to add one pinned AP. To plan the whole floor, choose Auto-place APs below.',
+    aps: hasAnalysis(p)
+      ? 'Click the map to add a pinned AP. It stays in place when you compare layouts.'
+      : 'Click the map to add one pinned AP. To plan the whole floor, choose Auto-place APs below.',
     walls: 'Click both ends of each wall segment.',
     racks: 'Click opposite corners of each rack row. APs and coverage samples stay out of racks.',
     zones:
-      'Click two opposite corners. Auto-placement gives this area extra weight, while reporting coverage across the full floor.',
+      'Click two opposite corners. The planner gives this area extra weight, while reporting coverage across the full floor.',
     omit: 'Click opposite corners to prevent AP mounts. Check below to keep measuring estimated coverage here.',
     outline:
       'Click opposite corners for a rectangle. For other shapes, click every corner in order and close the boundary.',
@@ -813,7 +836,9 @@ function toolPanel(p, s) {
                 !readyForPreview(p)
                   ? 'You can mark rooms before setting the scale. Cable lengths need a confirmed distance.'
                   : !p.aps.length
-                    ? 'Mark all of your rooms first. You control when analysis starts.'
+                    ? hasAnalysis(p)
+                      ? 'Your layout will use this room when you return to the preview.'
+                      : 'Mark all of your rooms first. You control when analysis starts.'
                     : 'Cable runs update as soon as you place the room.',
               )
             : '') +
@@ -920,13 +945,21 @@ function inspect(p, s) {
           : row('Size', ft(q.w / p.ppm) + ' × ' + ft(q.h / p.ppm))
         : '') +
         (k === 'zones'
-          ? note('This area carries extra weight during auto-placement.')
+          ? note('This area carries extra weight during layout planning.')
           : k !== 'omit'
             ? materialForm(k, q.material, q.loss)
             : mountOption(q.mountOnly)),
     )
   }
-  return head(title) + content(body) + foot(btn('delete', 'Trash2', 'Remove ' + title, 'danger wide'))
+  const addRooms = k === 'rooms' || (k === 'aps' && p.rooms.length)
+  return (
+    head(title) +
+    content(body) +
+    foot(
+      (addRooms ? '<div class="roomActions">' + roomControls() + '</div>' : '') +
+        btn('delete', 'Trash2', 'Remove ' + title, 'danger wide'),
+    )
+  )
 }
 export function panel(p, s) {
   if (s.proposals && p.suggestions) return detections(p, s)
@@ -962,6 +995,7 @@ export function panel(p, s) {
               )
               .join(''),
           ) +
+          roomControls() +
           note(
             'Click another point on the floor to compare the estimate. Actual signal depends on antenna direction, stock, client and site conditions.',
           ),

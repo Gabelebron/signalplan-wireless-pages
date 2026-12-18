@@ -143,7 +143,8 @@ test('coverage preview can start without a room and never claims cable reach bef
     extraRooms: [],
     heat: 'data:image/png;base64,QUJD',
   })
-  assert.match(html, /Place MDF on map/)
+  assert.match(html, /Add MDF/)
+  assert.match(html, /Add IDF/)
   assert.doesNotMatch(html, /Longest channel|Within both length limits|undefined|NaN/)
   assert.equal(calculateLayout({ ...plan, cfg: { ...plan.cfg, model: 'AP-634', gain: null } }), null)
 })
