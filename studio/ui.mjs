@@ -12,6 +12,8 @@ export const esc = (s) =>
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   )
+export const avantorLogo =
+  '<img class="avantor" src="./avantor-logo.png" alt="Avantor" width="896" height="242">'
 export const icon = (name, size = 17) =>
   `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || ''}</svg>`
 export const btn = (action, ico, label, css = '', more = '') =>
@@ -63,7 +65,7 @@ export const toolDefs = [
   ['aps', 'Wifi', 'Place access point (A)'],
 ]
 export function top(p, state) {
-  return `<button class="brand" data-act="projects" title="Open plans"><span class="mark">${icon('Wifi', 25)}</span>SignalPlan</button>
+  return `<button class="brand" data-act="projects" title="Open plans">${avantorLogo}<span>SignalPlan</span></button>
   <div class="crumb">${btn('projects', 'Folder', `<span><small>Projects</small>${esc(p.name)}</span>${icon('ChevronDown', 14)}`, 'ghost name', 'aria-label="Projects" aria-haspopup="dialog"')}
   ${p.demo ? '<span class="badge">Sample</span>' : ''}</div>
   <div class="actions"><button data-act="saveStatus" id="saved" class="link ${/Offline|failed|New team/.test(state.saved) ? 'error' : state.saved?.startsWith('Saving') ? 'saving' : ''}">${icon(/Offline|failed|New team/.test(state.saved) ? 'TriangleAlert' : 'CheckCheck', 16)}${esc(state.saved)}</button>

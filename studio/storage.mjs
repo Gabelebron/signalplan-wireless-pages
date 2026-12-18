@@ -1,7 +1,7 @@
 import { apLabel, roomLabel, svgContents } from './map.mjs'
 import { choices, preferences } from './preferences.mjs'
 import { percent, models, channelLimit } from './engine.mjs'
-import { esc, sizeText } from './ui.mjs'
+import { avantorLogo, esc, sizeText } from './ui.mjs'
 import { ft, toFeet } from './units.mjs'
 
 export function download(p, ext, body, type) {
@@ -75,7 +75,8 @@ export function report(p, s) {
   const d = preferences(c)
   const table = schedule(p, s)
   const columns = [0, 2, 3, 5, 6, 7, 8, 11, 13, 14, 15, 16, 17]
-  document.getElementById('paper').innerHTML = `<article><h1>SignalPlan &nbsp; / &nbsp; ${esc(p.name)}</h1>
+  document.getElementById('paper').innerHTML =
+    `<article><div class="reportTitle">${avantorLogo}<h1>SignalPlan &nbsp; / &nbsp; ${esc(p.name)}</h1></div>
   <p>${new Date().toLocaleDateString()} · ${sizeText(p)} · ${esc(p.source)} · ${p.aps.length} Aruba ${c.model} APs · ${p.rooms.length} equipment rooms</p>
   ${p.notice ? '<p><b>' + esc(p.notice) + '</b></p>' : ''}${map('coverage')}
   <h2>Estimated coverage · 5 GHz</h2>
@@ -84,11 +85,11 @@ export function report(p, s) {
   <p>Mount ${ft(c.height)} · Radio ${c.power} dBm · Peak or entered gain ${models[c.model].gain ?? c.gain ?? 'unknown'} dBi · Client ${c.client} dBm at ${ft(c.device)} · Reserve ${c.margin} dB · Path loss n = ${c.exponent} · ${p.walls.length} walls · ${p.racks.length} racks</p>
   <p>${esc(choices.facility[d.facility])} · ${esc(choices.primaryDevice[d.primaryDevice])} · ${esc(choices.priority[d.priority])} · ${esc(choices.redundancy[d.redundancy])} · ${p.zones?.length || 0} priority areas</p>
   <p>Planning estimates only. Validate the drawing, materials, power, antenna patterns, interference, capacity and roaming with an on-site survey.</p></article>
-  <article><h2>${esc(p.name)} · Copper routes</h2>${map('cabling')}
+  <article><div class="reportTitle">${avantorLogo}<h2>${esc(p.name)} · Copper routes</h2></div>${map('cabling')}
   <p>Teal runs are within limits. Amber runs have less than 16.4 ft to spare. Red runs exceed a limit. Gray markers have no assigned route. Dashed lines are right-angle estimates. Solid lines follow user waypoints.</p>
   <p>Plan distance + ${ft(c.rise)} rise and drop + ${ft(c.slack)} loops ≤ 295.3 ft. Add ${ft(c.cords)} patch cords for a channel ≤ ${ft(channelLimit(c))}. Verify pathways and certify installed cable.</p>
   <p>Coordinates are feet from the upper left of the coverage bounds. Review all routes and crossings.</p></article>
-  <h2>AP and cable schedule</h2><table><thead><tr>${columns.map((i) => '<th>' + table[0][i] + '</th>').join('')}</tr></thead><tbody>${table
+  <div class="reportTitle">${avantorLogo}<h2>${esc(p.name)} · AP and cable schedule</h2></div><table><thead><tr>${columns.map((i) => '<th>' + table[0][i] + '</th>').join('')}</tr></thead><tbody>${table
     .slice(1)
     .map((r) => '<tr>' + columns.map((i) => '<td>' + esc(r[i]) + '</td>').join('') + '</tr>')
     .join('')}</tbody></table>`

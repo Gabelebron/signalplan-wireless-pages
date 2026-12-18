@@ -1,3 +1,4 @@
+import { workEmail, requestReset } from './access.mjs'
 import { firebaseConfig } from './firebase-config.mjs'
 export let account = null,
   admin = false,
@@ -48,12 +49,14 @@ export const listen = async (next) => {
     return next(null, user)
   })
 }
-export const login = (username, password) =>
-  sdk.signInWithEmailAndPassword(
-    auth,
-    username.includes('@') ? username : username + '@avantorsciences.com',
-    password,
-  )
+export const login = (value, password) => {
+  const email = workEmail(value)
+  if (!email) throw Error('Invalid work email')
+  return sdk.signInWithEmailAndPassword(auth, email, password)
+}
+// Use the project's hosted handler. Only the owner receives the reset code.
+export const resetPassword = (value) =>
+  requestReset(value, (email) => sdk.sendPasswordResetEmail(auth, email))
 export const signOut = () => sdk.signOut(auth)
 export function setHosted(v) {
   hosted = v === true

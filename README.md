@@ -1,10 +1,14 @@
-# SignalPlan
+# Avantor SignalPlan
 
 [Open the team planner](https://gabelebron.github.io/signalplan-wireless-pages/)
 
 ## Team workspace
 
-Use an approved planner email and password. A short username expands to the company email domain. Every signed-in teammate sees the same project list. Firebase Authentication handles credentials, and Realtime Database rules restrict the project paths to specific account IDs. The GitHub Pages site and its code remain public. The Firebase client configuration identifies the application and grants no data access by itself.
+Use the full **@avantorsciences.com** work email and password for your approved account. Every signed-in teammate sees the same project list. Firebase Authentication handles credentials, and Realtime Database rules restrict the project paths to specific account IDs. The GitHub Pages site and its code remain public. The Firebase client configuration identifies the application and grants no data access by itself.
+
+Choose **Forgot password?** on the sign-in screen and enter your work email. Open the reset link in your inbox, choose a new password, then return to SignalPlan. This updates the password for any other planner using that Firebase account. The form does not create accounts or confirm membership.
+
+**Reset scope.** SignalPlan filters requests to the four approved work addresses. Firebase Authentication handles delivery to existing accounts and hosts the reset page. The browser filter cannot restrict independent calls to the shared Firebase Authentication service. Keep its roster in sync with the project rules when membership changes. Use `recipientDigest(email)` in `studio/access.mjs` locally to generate entries without checking addresses into the repository. These hashes are public and must never be used to authorize data access. Only the Firebase account IDs in the server rules grant project access.
 
 **Projects** shows the live catalog. Uploading a drawing, importing a JSON file or changing a plan writes to that catalog. A project link opens the same project for another approved user. The initial save includes the drawing. Further edits save settings, notes, APs and drawing features. A revision check blocks stale edits and offers reload, recovery export or a new shared project. Wait for **Shared · Saved** before closing a tab.
 

@@ -5,6 +5,7 @@ export {
   browserSessionPersistence,
   onAuthStateChanged,
   signInWithEmailAndPassword,
+  sendPasswordResetEmail,
   signOut,
 } from 'firebase/auth'
 export {

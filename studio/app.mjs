@@ -20,7 +20,7 @@ import {
 import { openPdf, mapFile, validate, scan, limits } from './imports.mjs'
 import { sample } from './sample.mjs'
 import { fitBox, svgContents, heatImage, apLabel, roomLabel } from './map.mjs'
-import { panel, top, bars, esc, btn, tiny, note, head, icon, row, num, toolDefs } from './ui.mjs'
+import { avantorLogo, panel, top, bars, esc, btn, tiny, note, head, icon, row, num, toolDefs } from './ui.mjs'
 import { inFeet, fromFeet } from './units.mjs'
 import { scaleEvidence, parseLength, uniqueReferences } from './dimensions.mjs'
 import { omitDimensionLines } from './sheet.mjs'
@@ -36,10 +36,10 @@ import {
   hostedRead,
   setHosted,
   listen,
-  login,
   signOut,
   watch,
 } from './team.mjs'
+import { showSignIn, openingWorkspace } from './signin.mjs'
 import { hosting, observeHost } from './relay.mjs'
 import { designForm, designChanged, designHelper, readDesign, connectionPanel } from './design.mjs'
 import { savedPreferences, applyDesign, rackStyle } from './preferences.mjs'
@@ -89,7 +89,10 @@ function notify(message) {
 }
 function dialog(title, html) {
   modal.innerHTML =
-    head(title, false, tiny('close', 'X', 'Close')) + '<div class="modalBody">' + html + '</div>'
+    head(title, false, avantorLogo + tiny('close', 'X', 'Close')) +
+    '<div class="modalBody">' +
+    html +
+    '</div>'
   if (!modal.open) modal.showModal()
   modal.scrollTop = 0
 }
@@ -710,7 +713,7 @@ async function teamPanel() {
   dialog(
     'Team workspace',
     '<div class="aiSetup">' +
-      row('Signed in as', esc(account.email?.split('@')[0])) +
+      row('Work email', esc(account.email), 'accountEmail') +
       note('All projects and floor instructions are shared with signed-in teammates.') +
       row('OpenAI', 'GPT-6.3 Astra') +
       row('Service', msg) +
@@ -1422,15 +1425,13 @@ new ResizeObserver(() => {
 }).observe(stage)
 let stopAccess, stopHosted
 function welcome(warning = '') {
-  $('top').innerHTML = ''
+  $('top').innerHTML =
+    avantorLogo + '<span class="loading" role="status">SignalPlan · Opening projects…</span>'
   $('top').hidden = true
   document.querySelector('main').inert = true
   document.querySelector('main').hidden = true
   modal.close()
-  $('login').hidden = false
-  $('loginWarning').textContent = warning
-  $('loginButton').disabled = false
-  $('loginButton').textContent = 'Sign in'
+  showSignIn(warning)
 }
 function endSession(warning = '') {
   unsubscribeList?.()
@@ -1453,7 +1454,7 @@ function endSession(warning = '') {
 }
 async function init(warning, user) {
   if (!user) return endSession(warning)
-  $('loginButton').textContent = 'Opening workspace…'
+  openingWorkspace()
   try {
     const requested = new URL(location.href).searchParams.get('project')
     plans = await sharedList()
@@ -1526,27 +1527,4 @@ function watchConnectivity() {
     else if (!writing && !pendingWrite && revision) updateStatus('Shared · Saved')
   })
 }
-$('signin').addEventListener('submit', async (e) => {
-  e.preventDefault()
-  const button = $('loginButton')
-  button.textContent = 'Signing in…'
-  button.disabled = true
-  $('loginWarning').textContent = ''
-  const pass = $('password').value
-  $('password').value = ''
-  try {
-    if (pass.startsWith('sk-')) throw Error('key')
-    await login($('username').value.toLowerCase().trim(), pass)
-  } catch (e) {
-    welcome(
-      e.message === 'key'
-        ? 'Use your planner password. Never enter an API key here.'
-        : e.code === 'auth/too-many-requests'
-          ? 'Too many attempts. Please wait and try again.'
-          : e.code === 'auth/network-request-failed'
-            ? 'Check your internet connection.'
-            : 'Check your planner email and password.',
-    )
-  }
-})
-listen(init).catch(() => welcome('The sign-in service is unavailable. Check your connection and reload.'))
+listen(init).catch(() => showSignIn('Sign-in is unavailable. Check your connection and reload.', false))

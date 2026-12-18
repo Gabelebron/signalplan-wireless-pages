@@ -240,20 +240,35 @@ small {
   background: none;
   color: #124ab9;
 }
-.mark {
-  height: 35px;
-  width: 35px;
-  border-radius: 11px;
-  background: linear-gradient(145deg, #3980ff, #1257df);
-  display: grid;
-  place-content: center;
-  color: white;
-  box-shadow:
-    0 2px 4px #195ee11a,
-    inset 0 1px #ffffff33;
+.avantor {
+  display: block;
+  width: 120px;
+  height: auto;
+  flex-shrink: 0;
 }
-.mark .ico {
-  stroke-width: 2.4;
+.brand span,
+.signBrand span {
+  border-left: 1px solid #cedde7;
+  padding-left: 12px;
+  color: #174769;
+}
+.phead .avantor {
+  width: clamp(76px, 21vw, 94px);
+  margin-right: 4px;
+}
+.accountEmail {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 460px) {
+  .row:has(.accountEmail) {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .row b.accountEmail {
+    width: 100%;
+    text-align: left;
+  }
 }
 .crumb,
 .actions,
@@ -1341,13 +1356,8 @@ summary {
     gap: 6px;
     font-size: 17px;
   }
-  .mark {
-    width: 30px;
-    height: 30px;
-    border-radius: 9px;
-  }
-  .mark .ico {
-    width: 21px;
+  #top .avantor {
+    width: 98px;
   }
   .crumb {
     padding-left: 4px;
@@ -1951,7 +1961,28 @@ dialog:has(.design) .phead {
     grid-column: 1/-1;
   }
 }
+@media (max-width: 1150px) {
+  .brand span {
+    display: none;
+  }
+}
+@media (max-width: 730px) {
+  #top .actions button span,
+  #top .actions .dark .ico:last-child {
+    display: none;
+  }
+  #top .name span {
+    max-width: 32vw;
+  }
+}
 @media (max-width: 530px) {
+  #top {
+    gap: 6px;
+    padding: 0 8px;
+  }
+  #top .avantor {
+    width: clamp(75px, 22vw, 100px);
+  }
   #top .brand {
     font-size: 0;
     gap: 0;
@@ -1981,66 +2012,120 @@ main[hidden] {
 #login {
   height: 100dvh;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
-  padding: 26px 15px;
+  padding: 25px 16px;
   overflow: auto;
   background:
-    radial-gradient(circle at 70% 4%, #dce9ff85, transparent 42%),
-    radial-gradient(#ccd9ed 0.9px, transparent 0.9px) 0 0/18px 18px,
-    #f1f5fc;
+    radial-gradient(ellipse at 80% 90%, #99ead542, transparent 49%),
+    radial-gradient(ellipse at 20% 5%, #97d8ff50, transparent 55%),
+    radial-gradient(#9fbad354 1px, transparent 1px) 0 0 / 21px 21px,
+    #f3f8fc;
 }
 #signin {
+  --accent: #066499;
+  --deep: #124d78;
+  width: min(440px, 100%);
   background: white;
-  border: 1px solid #d6e2f2;
+  border: 1px solid #d7e6f2;
   border-radius: 23px;
-  box-shadow: 0 18px 75px #1a43721a;
-  width: min(405px, 100%);
-  padding: clamp(23px, 6vw, 36px);
+  box-shadow:
+    0 22px 68px #133e6317,
+    0 3px 8px #133e6308;
+  padding: clamp(22px, 6vw, 36px);
   animation: enter 0.3s ease-out;
+  position: relative;
+  overflow: hidden;
+}
+#signin::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: linear-gradient(105deg, #1a689e 4%, #4abbe5 50%, #36af83 98%);
 }
 .signBrand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 21px;
-  font-weight: 730;
-  letter-spacing: -0.055em;
+  gap: clamp(10px, 3.3vw, 17px);
+  font-size: clamp(17px, 4.9vw, 21px);
+  font-weight: 690;
+  letter-spacing: -0.052em;
+}
+.signBrand .avantor {
+  width: min(50%, 171px);
+  margin-left: -3px;
+}
+.signBrand span {
+  padding-left: clamp(10px, 3.3vw, 17px);
 }
 #signin h1 {
-  font-size: 25px;
+  font-size: clamp(23px, 5.7vw, 27px);
+  color: #112e47;
   letter-spacing: -0.045em;
-  margin: 28px 0 6px;
+  margin: 26px 0 6px;
+  outline: none;
 }
 #signin p {
   font-size: 14px;
   color: var(--soft);
-  margin: 0 0 20px;
+  margin: 0 0 22px;
 }
 #signin .field {
-  margin-top: 18px;
-  font-weight: 600;
+  margin: 15px 0 0;
+  font-weight: 610;
   font-size: 13px;
+  color: #213e54;
+  gap: 7px;
 }
 #signin input {
-  height: 43px;
-  font-size: 15px;
-  margin-top: 2px;
+  height: 46px;
+  font-size: 16px;
+  font-weight: 440;
+  padding: 0 13px;
+  border-radius: 10px;
 }
-#signin button {
-  min-height: 44px;
+#signin .field > span {
+  border-radius: 10px;
+  padding-right: 6px;
+}
+#signin input::placeholder {
   font-size: 14px;
+  color: #718295;
+}
+#signin .passLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+#signin .link {
+  font-size: 13px;
+}
+#signin .primary {
+  min-height: 46px;
+  font-size: 15px;
+  margin-top: 24px;
+  border-radius: 10px;
+}
+#returnToLogin {
+  min-height: 34px;
 }
 #signin #loginWarning {
   font-size: 13px;
-  color: #a94222;
+  color: #a13a1b;
   margin: 12px 0 0;
 }
+#loginWarning:empty {
+  display: none;
+}
 #signin small {
-  display: block;
-  text-align: center;
-  margin-top: 21px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 23px;
   color: var(--soft);
-  line-height: 1.55;
 }
 .oldPlans {
   margin-top: 15px;
@@ -2076,6 +2161,23 @@ main[hidden] {
   }
   #paper article {
     break-after: page;
+  }
+  #paper .reportTitle {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    border-bottom: 1px solid #cbd4df;
+    padding-bottom: 5px;
+    margin-bottom: 8px;
+    break-after: avoid;
+  }
+  #paper .reportTitle .avantor {
+    width: 32mm;
+  }
+  #paper .reportTitle :is(h1, h2) {
+    color: #164a73;
+    margin: 0;
+    overflow-wrap: anywhere;
   }
   #paper h1 {
     font-size: 17pt;
