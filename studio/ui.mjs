@@ -246,7 +246,7 @@ export function apInventory(p, s, review = false) {
   if (!p.aps.length)
     return (
       note(
-        'No APs on this map yet. Choose a layout at the top after confirming the scale, or use Analyze with AI.',
+        'No APs on this map yet. Confirm the scale, then choose a layout at the top of this panel, or use Analyze with AI.',
       ) + btn('tool:aps', 'Wifi', 'Add one AP manually', 'wide')
     )
   const all = p.aps.map((a) => equipment(p, a))
@@ -378,7 +378,7 @@ function setupPanel(p, s) {
       </div>
       <div class="setupRooms">
         <h3>Equipment rooms <span>${p.rooms.length}</span></h3>
-        <p>${p.rooms.length ? 'Add another room or drag a marker to move it.' : 'Choose Add MDF or Add IDF at the top, then click the map. Repeat for each room.'}</p>
+        <p>${p.rooms.length ? 'Add another room or drag a marker to move it.' : 'Choose Add MDF or Add IDF at the top of this panel, then click the map. Repeat for each room.'}</p>
         ${rooms ? `<div class="roomTags">${rooms}</div>` : ''}
       </div>
       <div class="setupDesign">
@@ -428,7 +428,7 @@ function nextStep(p, s) {
   } else return ''
   return `<div class="nextStep"><div>${icon('ArrowRight', 15)}${title}</div><p>${text}</p>${action}</div>`
 }
-const noRoom = () => note('Choose Add MDF or Add IDF above the map to check cable reach.')
+const noRoom = () => note('Choose Add MDF or Add IDF at the top of this panel to check cable reach.')
 export function cableSummary(p, s) {
   const ok = s.wires.filter((w) => w && w.status !== 'over').length
   const longest = Math.max(...s.wires.map((w) => w?.total ?? 0), 0)

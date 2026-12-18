@@ -136,7 +136,6 @@ export function layoutReview(original, preview, before) {
       ? note('Estimated coverage is lower than the current layout.', 'warn')
       : '')
   return `<div class="layoutReview">
-    ${layoutTools(p, preview, true)}
     <div class="previewStage">
       <div class="previewTools">
         <div class="previewTabs">${tabs}</div>
@@ -152,6 +151,7 @@ export function layoutReview(original, preview, before) {
       <div class="previewCaption" role="status">${icon(marking ? 'MousePointer2' : 'Info', 15)}${esc(error || message)}</div>
     </div>
     <div class="previewSide">
+      ${layoutTools(p, preview, true)}
       <div class="previewInfo">
         ${
           preview.listOpen
@@ -180,7 +180,7 @@ export function layoutReview(original, preview, before) {
                 ? crossing + (crossing === 1 ? ' route crosses' : ' routes cross') + ' walls or racks. '
                 : '') +
               'Check the actual pathways on site.</p>'
-            : '<b>Equipment rooms</b><p>Use Add MDF or Add IDF above the map to check cable runs. You can mark either room first.</p>'
+            : '<b>Equipment rooms</b><p>Use Add MDF or Add IDF at the top of this panel to check cable runs. You can mark either room first.</p>'
         }
         </div>
         <div class="previewScale">

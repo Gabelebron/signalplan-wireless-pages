@@ -355,6 +355,7 @@ small {
 main {
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--panel);
+  grid-template-rows: minmax(0, 1fr);
   height: calc(100dvh - 68px);
 }
 #stage {
@@ -633,6 +634,12 @@ main {
   border-left: 1px solid var(--line);
   box-shadow: -2px 0 10px #18375302;
   --g: 23px;
+}
+#panelContent {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 .phead {
   padding: 20px var(--g) 10px;
@@ -1373,7 +1380,7 @@ summary {
     height: calc(100dvh - 55px);
     display: grid;
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(260px, 55%) minmax(0, 1fr);
+    grid-template-rows: minmax(215px, 44%) minmax(0, 1fr);
   }
   #panel {
     border-left: 0;
@@ -1601,7 +1608,7 @@ summary {
   }
   main {
     height: 680px;
-    grid-template-rows: 360px 320px;
+    grid-template-rows: 280px minmax(0, 1fr);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2463,6 +2470,7 @@ dialog:has(.layoutReview) .modalBody {
 .layoutReview {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 336px;
+  grid-template-rows: minmax(0, 1fr);
   height: min(74dvh, 720px);
   min-height: 385px;
   border-top: 1px solid var(--line);
@@ -2703,7 +2711,7 @@ dialog:has(.layoutReview) .modalBody {
     display: grid;
     grid-template-columns: 1fr;
     height: calc(94dvh - 56px);
-    grid-template-rows: 49% minmax(0, 1fr);
+    grid-template-rows: 42% minmax(0, 1fr);
   }
   .previewStage {
     padding: 7px 8px 0;
@@ -3359,55 +3367,55 @@ dialog:has(.layoutReview) .modalBody {
   }
 }
 
-/* The same planning controls stay above the floor and both proposals. */
-main,
-.layoutReview {
-  grid-template-rows: auto minmax(0, 1fr);
-}
+/* Keep planning controls fixed at the top of the workspace and review panels.
+   Only the details below them scroll. */
 #layoutBar,
-.layoutReview > .layoutStrip {
-  grid-column: 1/-1;
+.previewSide > .layoutStrip {
+  flex: none;
   min-width: 0;
 }
-.layoutStrip,
-.stripSet,
-.stripOptions,
-.stripRooms,
-.areaSummary,
-.areaSummary span,
-.apLine {
-  display: flex;
-  align-items: center;
-}
 .layoutStrip {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: 8px;
   background: #fff;
   border-bottom: 1px solid var(--line);
-  padding: 8px clamp(10px, 2vw, 26px);
-  justify-content: center;
-  gap: clamp(8px, 1.4vw, 24px);
-  flex-wrap: wrap;
+  padding: 13px 12px 11px;
   color: var(--ink);
 }
-.stripSet,
-.stripRooms {
-  gap: 8px;
+.stripSet {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
 }
 .stripSet > span {
-  font-size: 12px;
-  color: var(--soft);
+  padding-left: 3px;
+  font-size: 11.5px;
   font-weight: 600;
+  color: var(--soft);
+}
+.stripOptions,
+.stripRooms {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
 }
 .stripOptions {
-  gap: 3px;
+  gap: 2px;
   background: #eef3fa;
   padding: 3px;
   border-radius: 10px;
 }
 .layoutStrip button {
+  min-width: 0;
   min-height: 34px;
-  gap: 6px;
-  font-size: 12px;
-  padding: 0 11px;
+  gap: 4px;
+  font-size: 11.5px;
+  padding: 0 2px;
+}
+.layoutStrip .ico {
+  width: 15px;
+  height: 15px;
 }
 .stripOptions button {
   min-height: 30px;
@@ -3424,10 +3432,11 @@ main,
 }
 .layoutStrip strong {
   background: #dfe9fb;
-  padding: 2px 5px;
+  padding: 2px 3px;
   border-radius: 5px;
   font-weight: 650;
-  font-size: 11px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
   color: var(--deep);
 }
 .stripOptions button[aria-pressed='true']:not(:disabled),
@@ -3456,6 +3465,12 @@ main,
 .layoutStrip .openInventory {
   color: var(--deep);
   border-color: #c0d4f7;
+}
+.areaSummary,
+.areaSummary span,
+.apLine {
+  display: flex;
+  align-items: center;
 }
 .areaSummary {
   gap: 14px;
@@ -3559,95 +3574,28 @@ main,
 .previewInfo > .densityTitle .link {
   font-size: 12px;
 }
-@media (max-width: 1030px) {
-  .stripSet {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 3px;
-  }
-  .stripSet > span {
-    font-size: 11px;
-    padding-left: 3px;
-  }
+@media (max-width: 1150px), (max-height: 735px) {
   .layoutStrip {
-    align-items: flex-end;
-    padding: 6px 8px;
-    gap: 8px;
-  }
-  .layoutStrip button {
-    padding: 0 7px;
-    gap: 4px;
-  }
-  .layoutStrip .stripRooms,
-  .layoutStrip .openInventory {
-    margin-bottom: 1px;
-  }
-}
-@media (max-width: 860px) {
-  main {
-    grid-template-rows: auto minmax(200px, 1.15fr) minmax(0, 1fr);
-  }
-}
-@media (max-width: 760px) {
-  .layoutReview {
-    grid-template-rows: auto minmax(0, 1fr) minmax(0, 1.12fr);
-  }
-}
-@media (max-width: 710px) {
-  .layoutStrip {
-    display: grid;
-    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-    gap: 5px 7px;
-    padding: 6px 8px;
+    gap: 6px;
+    padding: 8px;
   }
   .stripSet {
-    align-items: stretch;
-    gap: 1px;
-  }
-  .stripOptions button,
-  .stripRooms button {
-    flex: 1;
-    min-width: 0;
-  }
-  .stripOptions,
-  .stripRooms {
     gap: 3px;
   }
   .layoutStrip button {
     font-size: 11px;
-    padding: 0 3px;
     gap: 3px;
-  }
-  .stripOptions button {
-    min-height: 28px;
-  }
-  .layoutStrip .ico {
-    width: 14px;
-  }
-  .layoutStrip strong {
-    font-size: 10px;
-    padding: 1px 3px;
-  }
-  .stripRooms .addRoom,
-  .layoutStrip .openInventory {
-    min-height: 32px;
   }
 }
 @media (max-width: 365px) {
   .layoutStrip {
     gap: 4px;
-    padding: 5px 4px;
+    padding: 6px 4px;
   }
   .layoutStrip button {
     font-size: 10px;
   }
 }
-@media (max-width: 860px) and (max-height: 530px) {
-  main {
-    grid-template-rows: auto 280px minmax(0, 1fr);
-  }
-}
-
 @media print {
   @page {
     size: landscape;

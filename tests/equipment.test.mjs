@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { makePlan, validate } from '../studio/imports.mjs'
 import { equipment, editEquipment, radio, survey, cable, checkAll, areaColors } from '../studio/engine.mjs'
@@ -160,6 +161,11 @@ test('the main and preview toolbars persist through marking, equal layouts, list
   for (const str of [html, main, empty])
     for (const label of ['Balanced', 'Standard', '1 AP', '2 APs', 'Add MDF', 'Add IDF', 'AP list'])
       assert.ok(str.includes(label), label)
+  // Keep the toolbar inside each side panel, outside the scrolling details.
+  const shell = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+  assert.match(shell, /<aside id="panel"[^>]*>\s*<nav id="layoutBar"[^>]*><\/nav>\s*<div id="panelContent">/)
+  assert.match(html, /<div class="previewSide">\s*<div class="layoutStrip">[\s\S]*?<div class="previewInfo">/)
+  assert.equal(html.match(/class="layoutStrip"/g)?.length, 1)
   assert.match(html, /previewRoomStop/)
   assert.match(html, /data-ap-field="model"/)
   assert.match(empty, /disabled title="Confirm a distance/)

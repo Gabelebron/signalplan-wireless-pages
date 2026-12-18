@@ -87,7 +87,7 @@ const $ = (key) => document.getElementById(key)
 const map = $('map'),
   stage = $('stage'),
   modal = $('modal'),
-  side = $('panel')
+  side = $('panelContent')
 let incoming,
   previous = []
 let p,
@@ -779,7 +779,7 @@ function emptyWorkspace() {
   reset()
   rememberPlan()
   document.querySelector('main').hidden = true
-  map.innerHTML = side.innerHTML = $('paper').innerHTML = ''
+  map.innerHTML = side.innerHTML = $('layoutBar').innerHTML = $('paper').innerHTML = ''
   $('top').innerHTML =
     `<button class="brand" data-act="projects">${avantorLogo}<span>SignalPlan</span></button>
     <div class="actions">${btn('team', 'Network', 'Team') + btn('projects', 'Folder', 'Projects', 'primary')}</div>`
@@ -2057,6 +2057,7 @@ function endSession(warning = '') {
   pendingWrite = null
   map.innerHTML = ''
   side.innerHTML = ''
+  $('layoutBar').innerHTML = ''
   $('paper').innerHTML = ''
   modal.innerHTML = ''
   welcome(warning)

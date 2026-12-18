@@ -12,12 +12,12 @@
       name="description"
       content="Design a wireless floor plan, review AP coverage and estimate copper cable runs to your MDFs and IDFs."
     />
-    <link rel="stylesheet" href="./studio/studio.css?v=17" />
+    <link rel="stylesheet" href="./studio/studio.css?v=18" />
     <script type="importmap">
       {
         "imports": {
           "./assets/index-Dtf3ST1U.js": "./studio/preload.mjs",
-          "./studio/preview.mjs": "./studio/preview.mjs?v=17",
+          "./studio/preview.mjs": "./studio/preview.mjs?v=18",
           "./studio/balance.mjs": "./studio/balance.mjs?v=17",
           "./studio/planning.mjs": "./studio/planning.mjs?v=17",
           "./studio/shading.mjs": "./studio/shading.mjs?v=15",
@@ -42,13 +42,13 @@
           "./studio/imports.mjs": "./studio/imports.mjs?v=13",
           "./studio/maps.mjs": "./studio/maps.mjs?v=14",
           "./studio/map.mjs": "./studio/map.mjs?v=17",
-          "./studio/ui.mjs": "./studio/ui.mjs?v=17",
+          "./studio/ui.mjs": "./studio/ui.mjs?v=18",
           "./studio/sample.mjs": "./studio/sample.mjs?v=13",
           "./studio/storage.mjs": "./studio/storage.mjs?v=17"
         }
       }
     </script>
-    <script type="module" src="./studio/app.mjs?v=17"></script>
+    <script type="module" src="./studio/app.mjs?v=18"></script>
   </head>
   <body>
     <section id="login" aria-labelledby="signTitle">
@@ -139,7 +139,6 @@
       </div>
     </section>
     <main hidden inert>
-      <nav id="layoutBar" aria-label="Layout and equipment"></nav>
       <section id="stage" aria-label="Interactive floor plan">
         <svg
           id="map"
@@ -156,7 +155,10 @@
         <div id="tip" role="status"></div>
         <div id="drop">Drop floor plans here</div>
       </section>
-      <aside id="panel" aria-label="Floor plan controls"></aside>
+      <aside id="panel" aria-label="Floor plan controls">
+        <nav id="layoutBar" aria-label="Layout and equipment"></nav>
+        <div id="panelContent"></div>
+      </aside>
     </main>
     <dialog id="modal"></dialog>
     <input
