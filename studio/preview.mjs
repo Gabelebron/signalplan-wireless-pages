@@ -1,9 +1,20 @@
 import { mapTitle } from './maps.mjs'
-import { bounds, percent, channelLimit, distance, crosses, hits } from './engine.mjs'
+import { useArea, bounds, percent, channelLimit, distance, crosses, hits } from './engine.mjs'
 import { ft, inFeet } from './units.mjs'
 import { scaleEvidence } from './dimensions.mjs'
 import { apLabel, svgContents } from './map.mjs'
-import { btn, esc, icon, note, row, sizeText, reviewNotes } from './ui.mjs'
+import {
+  layoutTools,
+  areaSummary,
+  apInventory,
+  btn,
+  esc,
+  icon,
+  note,
+  row,
+  sizeText,
+  reviewNotes,
+} from './ui.mjs'
 
 export function previewDrawing(preview) {
   const { floor, view, marking } = preview
@@ -22,7 +33,7 @@ export function previewDrawing(preview) {
 }
 
 function densityPanel(preview, original) {
-  const { choices, density, floor, stats, marking } = preview
+  const { floor, stats } = preview
   let pair
   for (const [i, a] of floor.aps.entries())
     for (let j = i + 1; j < floor.aps.length; j++) {
@@ -49,20 +60,8 @@ function densityPanel(preview, original) {
   const comparison = original.aps.length
     ? `<span>Saved · ${original.aps.length} AP${original.aps.length === 1 ? '' : 's'}</span>`
     : ''
-  const goal = floor.cfg.redundancy === 'dual' ? 'dual' : 'single'
-  const controls =
-    choices?.standard && choices?.balanced
-      ? `<div class="densityTitle"><b>AP layout</b>${comparison}</div>
-    <div class="densityOptions" role="group" aria-label="AP density">
-      ${['balanced', 'standard'].map((key) => btn('density:' + key, '', `${key === 'balanced' ? 'Balanced' : 'Standard'} <strong>${choices[key].aps.length}</strong>`, '', `aria-pressed="${density === key}" ${marking ? 'disabled' : ''}`)).join('')}
-    </div>
-    ${preview.sameLayout ? '<p class="sameLayout">Both layouts use the same APs and locations on this map.</p>' : ''}
-    <div class="densityTitle"><b>Coverage goal</b><span>At ${floor.cfg.target} dBm</span></div>
-    <div class="densityOptions" role="group" aria-label="Coverage goal">
-      ${['single', 'dual'].map((key) => btn('goal:' + key, '', key === 'dual' ? '2 APs' : '1 AP', '', `aria-pressed="${goal === key}" ${marking ? 'disabled' : ''}`)).join('')}
-    </div>`
-      : ''
-  if (!pair && !controls) return ''
+  const controls = `<div class="densityTitle"><b>${preview.density === 'standard' ? 'Standard' : 'Balanced'} · ${floor.cfg.target} dBm</b>${comparison}</div>
+    ${preview.sameLayout ? '<p class="sameLayout">Both layouts use the same APs and locations on this map.</p>' : ''}`
   return `<section class="densityPanel">${controls}
     <div class="densityReadout" aria-live="polite">
       ${pair ? row('Closest pair', ft(pair.d / floor.ppm)) : ''}
@@ -137,23 +136,30 @@ export function layoutReview(original, preview, before) {
       ? note('Estimated coverage is lower than the current layout.', 'warn')
       : '')
   return `<div class="layoutReview">
+    ${layoutTools(p, preview, true)}
     <div class="previewStage">
       <div class="previewTools">
         <div class="previewTabs">${tabs}</div>
-        <div class="previewRooms" role="group" aria-label="Equipment rooms">
-          ${marking ? btn('previewRoomStop', 'X', 'Cancel ' + marking) : btn('previewRoom:MDF', 'Server', 'Add MDF') + btn('previewRoom:IDF', 'Network', 'Add IDF')}
-          ${preview.extraRooms.length && !marking ? btn('undoPreviewRoom', 'Undo2', '', 'tiny', 'aria-label="Undo last room" title="Undo last room"') : ''}
-        </div>
+        ${
+          marking || preview.extraRooms.length
+            ? `<div class="previewRooms">
+          ${marking ? btn('previewRoomStop', 'X', 'Cancel ' + marking) : btn('undoPreviewRoom', 'Undo2', 'Undo last room')}
+        </div>`
+            : ''
+        }
       </div>
       ${previewDrawing(preview)}
       <div class="previewCaption" role="status">${icon(marking ? 'MousePointer2' : 'Info', 15)}${esc(error || message)}</div>
     </div>
     <div class="previewSide">
       <div class="previewInfo">
-        <div class="previewModel">Aruba ${esc(c.model)} · ${esc(mapTitle(p))}</div>
+        ${
+          preview.listOpen
+            ? `<div class="densityTitle"><b>Proposed APs</b>${btn('previewList', '', 'Back to summary', 'link')}</div>${warnScale ? note('Verify the estimated scale before applying.', 'warn') : ''}${apInventory(p, preview, true)}`
+            : `<div class="previewModel">${useArea(c) ? 'By area · AP-635 / AP-634' : 'Aruba ' + esc(c.model)} · ${esc(mapTitle(p))}</div>
         <div class="previewMetrics" aria-live="polite"><div><strong>${n}</strong>Proposed APs</div><div><strong>${signal}</strong>Est. coverage</div></div>
         ${estimate?.assumed || /assumes millimeters/i.test(p.source) ? note('Assuming millimeters · ' + sizeText(p) + '. Verify a printed distance and the outline before applying.', 'warn') : ''}
-        ${densityPanel(preview, original)}
+        ${areaSummary(p)}${densityPanel(preview, original)}
         <div class="roomCheck">
         ${
           hasRooms
@@ -188,7 +194,8 @@ export function layoutReview(original, preview, before) {
         ${warning}
         <details class="previewDetails"><summary>How do the layouts differ?</summary><p>Standard shows the initial placement. Balanced spreads close pairs and removes APs where coverage allows. The coverage goal asks for one or two APs at the target signal in each location. Check the predicted percentages before applying.</p></details>
         <details class="previewDetails"><summary>Planning details</summary>${details}</details>
-        ${reviewNotes(p, false)}
+        ${reviewNotes(p, false)}`
+        }
       </div>
       <div class="previewActions">
         ${original.aps.length ? '<p>Replaces unpinned APs and their routes. You can undo this.</p>' : ''}

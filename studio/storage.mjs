@@ -1,7 +1,7 @@
 import { mapTitle } from './maps.mjs'
 import { apLabel, roomLabel, svgContents } from './map.mjs'
 import { choices, preferences } from './preferences.mjs'
-import { percent, models, channelLimit } from './engine.mjs'
+import { percent, equipment, areaNames, channelLimit } from './engine.mjs'
 import { avantorLogo, esc, sizeText } from './ui.mjs'
 import { ft, toFeet } from './units.mjs'
 
@@ -41,12 +41,17 @@ export function schedule(p, s) {
       'Status',
       'Crossing review',
       'Mount review',
+      'Area',
+      '5 GHz gain dBi',
+      'Antenna',
+      'Assignment',
     ],
     ...p.aps.map((a, i) => {
-      const w = s.wires[i]
+      const w = s.wires[i],
+        hw = equipment(p, a)
       return [
         apLabel(a),
-        p.cfg.model,
+        hw.model,
         p.ppm ? num((a.x - origin.x) / p.ppm) : '',
         p.ppm ? num((a.y - origin.y) / p.ppm) : '',
         num(p.cfg.height),
@@ -63,6 +68,10 @@ export function schedule(p, s) {
         w?.status || 'Unchecked',
         w?.crossing ? 'Yes' : '',
         s.issues[i]?.join(' / '),
+        areaNames[hw.area],
+        hw.gain,
+        hw.assumed ? 'AP-ANT-311 estimate' : hw.model === 'AP-634' ? 'External (custom)' : 'Integrated',
+        a.area || a.model ? 'Manual correction' : hw.reason,
       ]
     }),
   ]
@@ -80,16 +89,21 @@ export function report(p, s) {
     `<svg viewBox="0 0 ${p.w} ${p.h}">${svgContents(p, { ...s, selection: null, tool: 'pan', view, layer: 'all', pending: [], proposals: false, opacity: 1 }, Math.max(p.w, p.h) / 920, true)}</svg>`
   const d = preferences(c)
   const table = schedule(p, s)
-  const columns = [0, 2, 3, 5, 6, 7, 8, 11, 13, 14, 15, 16, 17]
+  const columns = [0, 1, 18, 19, 2, 3, 5, 6, 8, 11, 13, 15, 17]
+  const hardware = p.aps.map((a) => equipment(p, a))
+  const mix = [...new Set(hardware.map((h) => h.model))]
+    .map((id) => hardware.filter((h) => h.model === id).length + ' × ' + id)
+    .join(' · ')
   document.getElementById('paper').innerHTML =
     `<article><div class="reportTitle">${avantorLogo}<h1>SignalPlan &nbsp; / &nbsp; ${esc(mapTitle(p))}</h1></div>
-  <p>${new Date().toLocaleDateString()} · ${sizeText(p)} · ${esc(p.source)} · ${p.aps.length} Aruba ${c.model} APs · ${p.rooms.length} equipment rooms</p>
+  <p>${new Date().toLocaleDateString()} · ${sizeText(p)} · ${esc(p.source)} · ${p.aps.length} APs · ${mix} · ${p.rooms.length} equipment rooms</p>
   ${p.notice ? '<p><b>' + esc(p.notice) + '</b></p>' : ''}${map('coverage')}
   <h2>Estimated coverage · 5 GHz</h2>
   <p>${t ? `${percent(t.primary, t.n)} at or above ${c.target} dBm · ${percent(t.secondary, t.n)} reached by 2+ APs · ${t.gaps} gaps in ${t.n} samples` : 'Coverage unavailable. Check the scale, APs, service area and antenna gain.'}</p>
   <p>Red and orange indicate weak samples. Turquoise and blue indicate stronger signal. Rack footprints and fully excluded areas are omitted. Mount-only restrictions retain signal samples.</p>
-  <p>Mount ${ft(c.height)} · Radio ${c.power} dBm · Peak or entered gain ${models[c.model].gain ?? c.gain ?? 'unknown'} dBi · Client ${c.client} dBm at ${ft(c.device)} · Reserve ${c.margin} dB · Path loss n = ${c.exponent} · ${p.walls.length} walls · ${p.racks.length} racks</p>
+  <p>Mount ${ft(c.height)} · Radio ${c.power} dBm · 5 GHz gain by AP as listed below · Client ${c.client} dBm at ${ft(c.device)} · Reserve ${c.margin} dB · Path loss n = ${c.exponent} · ${p.walls.length} walls · ${p.racks.length} racks</p>
   <p>${esc(choices.facility[d.facility])} · ${esc(choices.primaryDevice[d.primaryDevice])} · ${esc(choices.priority[d.priority])} · ${esc(choices.redundancy[d.redundancy])} · ${p.zones?.length || 0} priority areas</p>
+  <p>Blue marks offices and purple marks warehouse areas. Check automatic assignments. ${hardware.some((h) => h.assumed) ? 'AP-634 assumes a direct-mounted AP-ANT-311 with 5 dBi net planning gain.' : ''}</p>
   <p>Planning estimates only. Validate the drawing, materials, power, antenna patterns, interference, capacity and roaming with an on-site survey.</p></article>
   <article><div class="reportTitle">${avantorLogo}<h2>${esc(mapTitle(p))} · Copper routes</h2></div>${map('cabling')}
   <p>Teal runs are within limits. Amber runs have less than 16.4 ft to spare. Red runs exceed a limit. Gray markers have no assigned route. Dashed lines are right-angle estimates. Solid lines follow user waypoints.</p>

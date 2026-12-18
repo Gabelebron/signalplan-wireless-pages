@@ -41,6 +41,7 @@ test('the engineering request carries the user brief as data and pins Astra, det
   assert.ok(
     req.text.format.strict &&
       req.text.format.schema.required.includes('areas') &&
+      req.text.format.schema.required.includes('spaces') &&
       req.text.format.schema.required.includes('checks'),
   )
   assert.match(req.input[0].content[0].text, /Zebra handheld scanners/)

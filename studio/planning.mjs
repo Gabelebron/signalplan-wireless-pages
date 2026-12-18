@@ -1,6 +1,6 @@
-import { balanceSpacing } from './balance.mjs?v=15'
+import { balanceSpacing } from './balance.mjs?v=17'
 import { scaleEvidence } from './dimensions.mjs'
-import { radio, optimize, cable, checkAll, survey } from './engine.mjs?v=15'
+import { radio, editEquipment, optimize, cable, checkAll, survey } from './engine.mjs?v=17'
 
 export function featureSelection(p) {
   const a = p.suggestions
@@ -25,6 +25,7 @@ export function nextRoom(rooms, kind, point) {
 export function withFeatures(p, selection = featureSelection(p)) {
   const { suggestions: a, ...plan } = p
   if (!a) return plan
+  if (a.spaces?.length) plan.spaces = a.spaces
   const chosen = (key) => (a[key] || []).filter((_, i) => !selection.rejected.has(key + i))
   if (selection.useWalls) plan.walls = [...p.walls, ...chosen('walls')]
   if (selection.useRacks) plan.racks = [...p.racks, ...chosen('racks')]
@@ -59,6 +60,33 @@ export function prepareLayout(p, selection, goal) {
   return plan
 }
 
+function evaluate(floor, aps, stats) {
+  const plan = { ...floor, aps }
+  return { aps, stats: stats ?? survey(plan), wires: aps.map((a) => cable(plan, a)), issues: checkAll(plan) }
+}
+// A correction belongs to the physical mount, not its display number.
+// Recalculate predictions without moving any other AP or mutating the saved floor.
+export function editProposal(proposal, index, field, value) {
+  const { floor, choices } = proposal
+  const mount = floor.aps[index]
+  if (!mount) return proposal
+  const updated = { ...choices }
+  const seen = new Map()
+  for (const [key, layout] of Object.entries(choices)) {
+    if (seen.has(layout)) {
+      updated[key] = seen.get(layout)
+      continue
+    }
+    const i = layout.aps.findIndex((a) => a.x === mount.x && a.y === mount.y)
+    if (i < 0) continue
+    const aps = layout.aps.slice()
+    aps[i] = { ...aps[i] }
+    if (!editEquipment(aps[i], field, value)) return proposal
+    updated[key] = evaluate(floor, aps)
+    seen.set(layout, updated[key])
+  }
+  return selectDensity({ ...proposal, choices: updated }, proposal.density)
+}
 export function calculateLayout(plan) {
   if (!plan?.ppm || !radio(plan)) return null
   const proposed = optimize(plan)
@@ -68,16 +96,12 @@ export function calculateLayout(plan) {
   const originalStats = survey(floor, 90, byMount)
   if (!originalStats) return null
   const balanced = balanceSpacing(floor, originalStats, byMount)
-  const evaluate = (aps, stats) => {
-    const plan = { ...floor, aps }
-    return { aps, stats, wires: aps.map((a) => cable(plan, a)), issues: checkAll(plan) }
-  }
-  const original = evaluate(floor.aps, originalStats)
+  const original = evaluate(floor, floor.aps, originalStats)
   // Both modes stay selectable even if the solver found no safe change.
   const sameLayout = balanced === floor.aps
   const choices = {
     standard: original,
-    balanced: sameLayout ? original : evaluate(balanced, survey({ ...floor, aps: balanced })),
+    balanced: sameLayout ? original : evaluate(floor, balanced),
   }
   const matchesSaved = (aps) =>
     aps.length === plan.aps.length && aps.every((q, i) => q.x === plan.aps[i].x && q.y === plan.aps[i].y)

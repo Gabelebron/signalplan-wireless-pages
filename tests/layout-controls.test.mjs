@@ -9,7 +9,7 @@ import {
   pendingLayout,
 } from '../studio/planning.mjs'
 import { checkAll, cable, survey } from '../studio/engine.mjs'
-import { panel } from '../studio/ui.mjs'
+import { layoutTools, panel } from '../studio/ui.mjs'
 import { layoutReview } from '../studio/preview.mjs'
 
 function map() {
@@ -41,7 +41,15 @@ test('applied AI plans keep Add IDF and Compare layouts with zero, one or severa
       aiConnected: true,
     }
     for (const view of ['coverage', 'cabling', 'drawing']) {
-      const markup = panel(p, { ...s, view })
+      const markup = layoutTools(p, s) + panel(p, { ...s, view })
+      for (const key of [
+        'layoutMode:balanced',
+        'layoutMode:standard',
+        'layoutGoal:single',
+        'layoutGoal:dual',
+        'apList',
+      ])
+        assert.ok(markup.includes('data-act="' + key + '"'))
       assert.equal((markup.match(/data-act="tool:IDF"/g) || []).length, 1, view)
       assert.equal((markup.match(/data-act="tool:MDF"/g) || []).length, 1, view)
       assert.match(markup, /Compare layouts/)
@@ -49,7 +57,8 @@ test('applied AI plans keep Add IDF and Compare layouts with zero, one or severa
     }
     if (count)
       for (const kind of ['rooms', 'aps']) {
-        assert.match(panel(p, { ...s, selection: { kind, index: 0 } }), /Add IDF/)
+        const state = { ...s, selection: { kind, index: 0 } }
+        assert.match(layoutTools(p, state) + panel(p, state), /Add IDF/)
       }
     assert.doesNotMatch(panel(p, { ...s, tool: 'aps' }), /Auto-place APs/)
   }

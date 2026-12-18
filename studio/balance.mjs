@@ -1,4 +1,4 @@
-import { radio, distance, obstruction, tooClose, mountIssues, cable, edges } from './engine.mjs?v=15'
+import { radio, distance, obstruction, tooClose, mountIssues, cable, edges } from './engine.mjs?v=17'
 
 // The initial search deliberately limits reach for redundancy. Recheck each
 // mount against the displayed survey, including losses beyond the search radius.

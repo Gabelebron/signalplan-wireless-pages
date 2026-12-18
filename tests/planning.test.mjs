@@ -100,7 +100,7 @@ test('rack loss once per row, wall material and model change the budget', () => 
   p.cfg.model = 'AP-565EX'
   close(original - radio(p).predict(a, b), 20.6)
   p.cfg.model = 'AP-634'
-  assert.equal(radio(p), null)
+  close(original - radio(p).predict(a, b), 21)
   p.cfg.gain = 7
   close(original - radio(p).predict(a, b), 19)
   p.cfg.height = 22

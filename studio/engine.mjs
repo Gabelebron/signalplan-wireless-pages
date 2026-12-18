@@ -193,18 +193,124 @@ export function cable(p, ap) {
   const closest = p.rooms.reduce((best, r) => (length(r) < length(best) ? r : best))
   return route(p, ap, closest, false)
 }
+// AP-635 uses its integrated 5 GHz antenna. Assume a direct-mount AP-ANT-311
+// on AP-634 unless the planner specifies a net gain at the radio.
+// HPE a00134289enw: 6 dBi peak. HPE a50002582enw: 1 dB maximum internal loss.
+export const antenna634 = { name: 'AP-ANT-311', peak: 6, loss: 1 }
+export const areaColors = { office: '#215de2', warehouse: '#803aad' }
+export const areaNames = { office: 'Office', warehouse: 'Warehouse' }
+export const useArea = (c) => c.model === 'AP-635' && c.byArea !== false
+export const effectiveGain = (cfg, model) =>
+  models[model].gain ?? cfg.gain ?? antenna634.peak - antenna634.loss
+
+function roomSpans(p, q, unit) {
+  // Width and depth measured to the first wall or floor edge on either side.
+  // Use the smaller of two orientations to avoid mistaking a corridor for a hall.
+  const lines = [...p.walls, ...edges(p.outline)]
+  function span(dx, dy) {
+    let lo = Infinity,
+      hi = Infinity
+    for (const { a, b } of lines) {
+      const x = b.x - a.x,
+        y = b.y - a.y
+      const denom = dx * y - dy * x
+      if (Math.abs(denom) < 1e-7) continue
+      const aX = a.x - q.x,
+        aY = a.y - q.y
+      const t = (aX * dy - aY * dx) / denom
+      if (t < 0 || t > 1) continue
+      const d = (aX * y - aY * x) / denom
+      if (d < 0) lo = Math.min(lo, -d)
+      else hi = Math.min(hi, d)
+    }
+    return (hi + lo) / unit
+  }
+  const d = Math.SQRT1_2
+  return [span(1, 0), span(0, 1), span(d, d), span(d, -d)]
+}
+function estimateArea(p, q) {
+  // Prefer explicit labels; a small enclosed office can sit inside a larger
+  // storage block. A street address or filename says nothing about a mount.
+  let space
+  for (const r of p.spaces || []) if (inBox(q, r) && (!space || r.w * r.h < space.w * space.h)) space = r
+  if (space) return { area: space.kind, reason: 'Drawing interpreted by AI' }
+  const unit = p.ppm || Math.max(p.w, p.h) / 100
+  let racks = 0,
+    closest = Infinity
+  for (const r of p.racks) {
+    const edge = { x: clamp(q.x, r.x, r.x + r.w), y: clamp(q.y, r.y, r.y + r.h) }
+    const d = distance(q, edge) / unit
+    if (d > 10 || p.walls.some((w) => crosses(q, edge, w))) continue
+    racks++
+    closest = Math.min(closest, d)
+  }
+  if (racks >= 2 || closest <= 4.5) return { area: 'warehouse', reason: 'Near racking or a storage aisle' }
+  const nearby = p.walls.filter((w) => nearLine(q, w) <= unit * 7)
+  const partitions =
+    nearby.length >= 3 &&
+    nearby.some((w) => Math.abs(w.a.x - w.b.x) < Math.abs(w.a.y - w.b.y)) &&
+    nearby.some((w) => Math.abs(w.a.x - w.b.x) >= Math.abs(w.a.y - w.b.y))
+  // Large receiving or stock rooms may have no rack marks. Require a
+  // partitioned building, a measured scale and substantial clear spans.
+  if (p.ppm && p.walls.length >= 8 && p.cfg.facility !== 'office') {
+    const widths = roomSpans(p, q, unit)
+    if (widths.every(Number.isFinite)) {
+      const narrowest = Math.min(...widths)
+      if (narrowest >= 16 && Math.max(...widths) >= 24 && (!partitions || narrowest >= 22))
+        return { area: 'warehouse', reason: 'Large open room · check use' }
+      if (nearby.length >= 2 && narrowest <= 10 && Math.max(...widths) <= 18)
+        return { area: 'office', reason: 'Small enclosed room' }
+    }
+  }
+  if (partitions) return { area: 'office', reason: 'Nearby room partitions' }
+  if (p.cfg.facility === 'office') return { area: 'office', reason: 'Office facility' }
+  if (p.racks.length >= 3 || ['warehouse', 'factory', 'cold'].includes(p.cfg.facility))
+    return { area: 'warehouse', reason: 'Open floor · check area' }
+  return { area: 'office', reason: 'Limited area evidence · check' }
+}
+export function equipment(p, q) {
+  const { area, reason } = q.area ? { area: q.area, reason: 'Area selected manually' } : estimateArea(p, q)
+  const model = q.model || (useArea(p.cfg) ? (area === 'warehouse' ? 'AP-634' : 'AP-635') : p.cfg.model)
+  return {
+    area,
+    reason,
+    model,
+    gain: effectiveGain(p.cfg, model),
+    assumed: model === 'AP-634' && p.cfg.gain == null,
+  }
+}
+
+// Retain a manual correction at its exact location across future previews.
+export function editEquipment(q, field, value) {
+  if (field !== 'area' && field !== 'model') return false
+  if (value && !(field === 'area' ? Object.hasOwn(areaNames, value) : Object.hasOwn(models, value)))
+    return false
+  if (value) {
+    q[field] = value
+    q.locked = true
+  } else delete q[field]
+  return true
+}
 export function radio(p) {
-  const c = p.cfg,
-    g = models[c.model].gain ?? c.gain
-  if (!p.ppm || !Number.isFinite(g)) return null
+  if (!p.ppm) return null
+  const c = p.cfg
   // 5.2 GHz log-distance budget. Reciprocal path, weaker direction, isotropic client.
-  const intercept = Math.min(c.power, c.client) + g - c.margin - 46.77
+  const base = Math.min(c.power, c.client) - c.margin - 46.77
   const vertical = (c.height - c.device) ** 2
   const slope = 5 * c.exponent
-  const radius2 = (10 ** ((intercept - c.target) / slope) - vertical) * p.ppm ** 2
+  // The search radius is an upper bound. Each candidate and survey point
+  // still uses its own hardware, including pinned exceptions to a site model.
+  const strongest = Math.max(...Object.keys(models).map((model) => effectiveGain(c, model)))
+  const radius2 = (10 ** ((base + strongest - c.target) / slope) - vertical) * p.ppm ** 2
+  const gains = new WeakMap()
   const predict = (a, b) => {
+    let gain = gains.get(a)
+    if (gain === undefined) {
+      gain = equipment(p, a).gain
+      gains.set(a, gain)
+    }
     const squared = ((a.x - b.x) ** 2 + (a.y - b.y) ** 2) / p.ppm ** 2 + vertical
-    return intercept - slope * Math.log10(Math.max(1, squared)) - obstruction(p, a, b)
+    return base + gain - slope * Math.log10(Math.max(1, squared)) - obstruction(p, a, b)
   }
   return { predict, radius2 }
 }
@@ -306,7 +412,7 @@ export function aisleSites(p, step) {
 // APs. A second pass removes redundant mounts. Locked APs stay in place.
 export function optimize(p) {
   const rf = radio(p)
-  if (!rf) throw Error('Confirm the scale and antenna gain first.')
+  if (!rf) throw Error('Confirm the scale first.')
   const { cells, frame } = prioritySamples(p, grid(p, 78))
   const goal = p.cfg.redundancy === 'dual' ? 2 : 1
   if (!cells.length) throw Error('No usable floor samples. Check the boundary and exclusions.')

@@ -1,4 +1,4 @@
-import { bounds, clamp, rectPoints, edges } from './engine.mjs'
+import { bounds, clamp, rectPoints, edges, equipment, areaColors, areaNames } from './engine.mjs'
 import { drawing } from './sample.mjs'
 import { ft } from './units.mjs'
 import { scaleEvidence } from './dimensions.mjs'
@@ -156,13 +156,16 @@ export function svgContents(p, state, unit, paper = false) {
       .map((a, i) => {
         const open = active('aps', i) || (tool === 'route' && state.routeIndex === i),
           wire = wires[i]
-        const col = isWire ? colors[wire?.status || 'none'] : '#215de2'
+        const hw = equipment(p, a),
+          pinColor = areaColors[hw.area]
+        const col = isWire ? colors[wire?.status || 'none'] : pinColor
         const name = apLabel(a)
         const dim = tool === 'route' ? !open : selectedRoom && p.rooms[sel.index] !== wire?.room
         const warning = issues[i]?.length || wire?.status === 'over'
         return `<g transform="translate(${a.x} ${a.y}) scale(${scaled})" ${target('aps', i)} aria-label="${name}" ${edit ? 'tabindex="0" role="button"' : ''} opacity="${dim ? 0.45 : 1}">
-        <title>${name} · ${wire ? roomLabel(wire.room) + ' · ' + ft(wire.total) : 'No cable estimate'}</title>
+        <title>${name} · ${areaNames[hw.area]} · ${hw.model} · ${wire ? roomLabel(wire.room) + ' · ' + ft(wire.total) : 'No cable estimate'}</title>
         <circle r="17" fill="transparent"/>
+        ${isWire ? `<circle r="14.5" fill="none" stroke="${pinColor}" stroke-width="2.6"/>` : ''}
         ${open ? `<circle class="pulse" r="17" fill="#2871ee" fill-opacity=".16" stroke="#1e61df" stroke-width="1.5"/>` : ''}
         <g class="pin"><circle r="11.6" stroke="white" stroke-width="2" fill="${col}"/>
         <text text-anchor="middle" y="3.7" font-size="10.5" font-weight="750" fill="white">${String(a.id).padStart(2, '0')}</text></g>

@@ -2,7 +2,19 @@ import { mapName } from './maps.mjs'
 import { icons } from './icons.mjs'
 import { teamMode } from './team.mjs'
 import { rackStyle } from './preferences.mjs'
-import { models, materials, percent, area, bounds, distance, channelLimit } from './engine.mjs'
+import {
+  equipment,
+  areaColors,
+  areaNames,
+  useArea,
+  models,
+  materials,
+  percent,
+  area,
+  bounds,
+  distance,
+  channelLimit,
+} from './engine.mjs'
 import { limits } from './imports.mjs'
 import { roomLabel, apLabel } from './map.mjs'
 import { ft, inFeet, squareFeet } from './units.mjs'
@@ -108,6 +120,7 @@ export function top(p, state) {
 export function bars(p, state) {
   const { tool, view, zoom, layer } = state
   return {
+    layoutBar: layoutTools(p, state),
     tools: toolDefs
       .map(([id, s, t], i) =>
         [2, 7].includes(i) ? '<div class="sep"></div>' + toolButton(id, s, t) : toolButton(id, s, t),
@@ -163,24 +176,120 @@ export function sizeText(p) {
       ? 'Scale estimate ready'
       : 'Distance needed'
 }
+export function layoutTools(p, s, review = false) {
+  const density = review ? s.density : p.layoutDensity
+  const active = review ? s.marking : s.tool
+  const goal = p.cfg.redundancy === 'dual' ? 'dual' : 'single'
+  const ready = review || readyForPreview(p)
+  const state = (on) =>
+    `aria-pressed="${!!on}"${!ready ? ' disabled title="Confirm a distance to preview layouts"' : ''}`
+  const mode = (key, label) =>
+    btn(
+      (review ? 'density:' : 'layoutMode:') + key,
+      '',
+      label + (review && s.choices?.[key] ? ` <strong>${s.choices[key].aps.length}</strong>` : ''),
+      '',
+      state(density === key),
+    )
+  const target = (key, label) =>
+    btn((review ? 'goal:' : 'layoutGoal:') + key, '', label, '', state(goal === key))
+  const room = (type) =>
+    btn(
+      (review ? 'previewRoom:' : 'tool:') + type,
+      type === 'MDF' ? 'Server' : 'Network',
+      'Add ' + type,
+      'addRoom',
+      `aria-pressed="${active === type}"`,
+    )
+  return `<div class="layoutStrip">
+    <div class="stripSet"><span>AP layout</span><div class="stripOptions" role="group" aria-label="AP layout">${mode('balanced', 'Balanced')}${mode('standard', 'Standard')}</div></div>
+    <div class="stripSet"><span>Coverage goal</span><div class="stripOptions" role="group" aria-label="Coverage goal">${target('single', '1 AP')}${target('dual', '2 APs')}</div></div>
+    <div class="stripRooms" role="group" aria-label="Equipment rooms">${room('MDF')}${room('IDF')}</div>
+    ${btn(review ? 'previewList' : 'apList', 'Wifi', `AP list <strong>${p.aps.length}</strong>`, 'openInventory', `aria-pressed="${review ? !!s.listOpen : s.panel === 'apList'}"`)}
+  </div>`
+}
+
+export function areaSummary(p) {
+  if (!p.aps.length) return ''
+  const all = p.aps.map((a) => equipment(p, a))
+  return `<div class="areaSummary">${Object.keys(areaNames)
+    .map(
+      (key) =>
+        `<span><i style="background:${areaColors[key]}"></i>${areaNames[key]} <b>${all.filter((h) => h.area === key).length}</b></span>`,
+    )
+    .join('')}</div>`
+}
+function apFields(p, a, i) {
+  const hw = equipment(p, a)
+  const detected = a.area ? equipment(p, { ...a, area: undefined }) : hw
+  const assigned = a.model ? equipment(p, { ...a, model: undefined }) : hw
+  const control = (
+    field,
+    label,
+    options,
+    defaultText,
+  ) => `<label>${label}<select data-ap-field="${field}" data-ap-index="${i}" aria-label="${apLabel(a)} ${label.toLowerCase()}">
+    <option value="">Auto · ${defaultText}</option>${Object.entries(options)
+      .map(([key, text]) => `<option value="${key}" ${a[field] === key ? 'selected' : ''}>${text}</option>`)
+      .join('')}</select></label>`
+  const antenna = hw.assumed
+    ? 'AP-ANT-311 estimate'
+    : hw.model === 'AP-634'
+      ? 'Custom external'
+      : 'Integrated'
+  return `<div class="apFields">
+    ${control('area', 'Area', areaNames, areaNames[detected.area])}
+    ${control('model', 'Model', Object.fromEntries(Object.keys(models).map((id) => [id, id])), assigned.model)}
+    </div><small class="apEvidence">${hw.reason}${a.model ? ' · Model selected manually' : ''}<br>${antenna} · ${hw.gain} dBi</small>`
+}
+export function apInventory(p, s, review = false) {
+  if (!p.aps.length)
+    return (
+      note(
+        'No APs on this map yet. Choose a layout at the top after confirming the scale, or use Analyze with AI.',
+      ) + btn('tool:aps', 'Wifi', 'Add one AP manually', 'wide')
+    )
+  const all = p.aps.map((a) => equipment(p, a))
+  const mix = Object.keys(models)
+    .map((id) => [id, all.filter((h) => h.model === id).length])
+    .filter(([, n]) => n)
+    .map(([id, n]) => n + ' × ' + id)
+    .join(' · ')
+  return `<div class="apInventory">
+    <div class="inventoryLead">${review ? '' : modelMenu(p.cfg)}<b>${mix}</b>${areaSummary(p)}
+    <p>${useArea(p.cfg) ? 'Auto uses AP-635 in offices and AP-634 in warehouses.' : 'Auto uses ' + p.cfg.model + ' across this map.'} Corrections pin the AP.${review ? ' Edits follow this location when it exists in both layouts. Apply to save.' : ' Select an AP number to see its details or unpin it.'}</p>
+    ${s.view === 'cabling' ? '<p>The ring shows the area. The center shows cable status.</p>' : ''}
+    </div>
+    ${p.aps
+      .map((a, i) => {
+        const h = all[i],
+          wire = s.wires?.[i]
+        return `<article class="apCard" style="--area-color:${areaColors[h.area]}">
+      <div class="apLine">${btn((review ? 'previewPick:' : 'pick:aps:') + i, '', apLabel(a), 'apNumber', `title="Find ${apLabel(a)} on map"`)}<b>${h.model}</b>${a.locked ? icon('Pin', 13) : ''}
+      <span class="${wire?.status === 'over' ? 'over' : ''}">${wire ? roomLabel(wire.room) + ' · ' + ft(wire.total) : 'No run'}</span></div>
+      ${apFields(p, a, i)}</article>`
+      })
+      .join('')}
+  </div>`
+}
 function modelMenu(c) {
+  const selected = useArea(c) ? 'auto' : c.model
+  const items = {
+    auto: 'By area · 635 / 634',
+    ...Object.fromEntries(Object.keys(models).map((id) => [id, 'Aruba ' + id])),
+  }
   return `<label class="model">${icon('Wifi', 20)}
-  <span><select aria-label="Access point model" id="model" name="model" data-cfg>${Object.keys(models)
-    .map((id) => `<option ${id === c.model ? 'selected' : ''} value="${id}">Aruba ${id}</option>`)
+  <span><select aria-label="Access point model" id="model" name="model" data-cfg>${Object.entries(items)
+    .map(([id, label]) => `<option ${id === selected ? 'selected' : ''} value="${id}">${label}</option>`)
     .join('')}</select>
-  <small>${models[c.model].label}</small></span>${icon('ChevronDown', 16)}</label>`
+  <small>${useArea(c) ? 'AP-635 office · AP-634 warehouse' : models[c.model].label}</small></span>${icon('ChevronDown', 16)}</label>`
 }
 function gain(c) {
-  return c.model === 'AP-634'
-    ? setting(c, 'gain', 'External gain after cable loss', 'dBi') +
-        (c.gain == null ? note('Enter the installed antenna gain to estimate signal.', 'warn') : '')
-    : ''
+  return `<div class="antennaChoice">${num('gain', 'AP-634 net gain (optional)', c.gain, 'dBi', ...limits.gain, 'any', 'data-cfg placeholder="5"')}<small>Leave blank to use 5 dBi for the AP-ANT-311. Verify the external antenna before installation.</small></div>`
 }
 function auto(p, s) {
   if (!readyForPreview(p))
     return primary('tool:scale', p.scaleHint?.ratio ? 'Review scale' : 'Confirm a distance', 'Ruler')
-  if (p.cfg.model === 'AP-634' && p.cfg.gain == null)
-    return primary('settings', 'Set antenna gain', 'SlidersHorizontal')
   if (hasAnalysis(p)) return primary('layouts', p.aps.length ? 'Compare layouts' : 'Review layout', 'Layers')
   return primary('auto', 'Auto-place APs', 'Radio')
 }
@@ -204,6 +313,7 @@ function findings(p) {
   const counts = [
     [a.walls?.length, 'wall', 'walls'],
     [a.racks?.length, 'rack row', 'rack rows'],
+    [a.spaces?.length, 'area type', 'area types'],
     [a.zones?.length, 'priority area', 'priority areas'],
     [a.omit?.length, 'mount exclusion', 'mount exclusions'],
   ]
@@ -212,26 +322,10 @@ function findings(p) {
     .map(([n, one, many]) => n + ' ' + (n === 1 ? one : many))
     .join(' · ')
 }
-function roomShortcuts(p) {
-  return hasAnalysis(p) && !!p.aps.length
-}
 function planActions(p, s) {
-  if (hasAnalysis(p)) {
-    const caption =
-      p.layoutDensity === 'standard'
-        ? 'Standard'
-        : p.layoutDensity === 'balanced'
-          ? 'Balanced'
-          : 'Saved layout'
-    const goal = p.cfg.redundancy === 'dual' ? '2 APs' : '1 AP'
-    return foot(`<div class="layoutActions">
-      ${roomShortcuts(p) ? `<div class="layoutStatus"><b>${caption}</b><span>${p.aps.length} AP${p.aps.length === 1 ? '' : 's'} · Goal ${goal}</span></div>` : ''}
-      ${auto(p, s)}
-      ${roomShortcuts(p) ? roomControls() : ''}
-    </div>`)
-  }
+  if (hasAnalysis(p)) return foot(auto(p, s))
   if (!p.image) return foot(auto(p, s))
-  const ready = readyForPreview(p) && !(p.cfg.model === 'AP-634' && p.cfg.gain == null)
+  const ready = readyForPreview(p)
   const local = ready
     ? btn('auto', 'Radio', 'Auto-place APs <small>No AI</small>', 'wide localAP')
     : auto(p, s)
@@ -284,13 +378,12 @@ function setupPanel(p, s) {
       </div>
       <div class="setupRooms">
         <h3>Equipment rooms <span>${p.rooms.length}</span></h3>
-        <p>${p.rooms.length ? 'Add another room or drag a marker to move it.' : 'Choose a room type, then click the map. Repeat for each room.'}</p>
-        ${roomControls()}
+        <p>${p.rooms.length ? 'Add another room or drag a marker to move it.' : 'Choose Add MDF or Add IDF at the top, then click the map. Repeat for each room.'}</p>
         ${rooms ? `<div class="roomTags">${rooms}</div>` : ''}
       </div>
       <div class="setupDesign">
         <div><h3>Design</h3>${tabButton('design', 'Edit settings')}</div>
-        <p>Aruba ${esc(p.cfg.model)} · ${ft(p.cfg.height)} high · ${p.cfg.target} dBm</p>
+        <p>${useArea(p.cfg) ? 'By area · 635 / 634' : 'Aruba ' + esc(p.cfg.model)} · ${ft(p.cfg.height)} high · ${p.cfg.target} dBm</p>
         <p class="aiRecord">${icon('Sparkles', 14)}${esc(aiStatus(p))}</p>
       </div>
       ${p.suggestions ? tabButton('detect', 'Review detected features') : ''}
@@ -315,9 +408,6 @@ function nextStep(p, s) {
       : p.references?.length
         ? 'Choose a printed length and check its endpoints. That gives SignalPlan the distance needed for APs and cable runs.'
         : 'Click both ends of a known distance on the map, enter the length in feet, then choose Use distance.'
-  } else if (p.cfg.model === 'AP-634' && p.cfg.gain == null) {
-    title = 'Enter antenna gain'
-    text = 'The AP-634 uses an external antenna. Enter its gain after cable loss in Planning settings.'
   } else if (!p.aps.length) {
     title = hasAnalysis(p)
       ? 'AI analysis complete'
@@ -328,10 +418,9 @@ function nextStep(p, s) {
       ? 'Review your layout to compare Balanced and Standard, change the coverage goal or add an IDF.'
       : 'Mark all your rooms first. Choose Analyze with AI to read the drawing or Auto-place APs to use existing measurements.'
     if (p.image) action = btn('setup', 'Layers', 'Map setup', 'wide')
-  } else if (!p.rooms.length && wired && !roomShortcuts(p)) {
+  } else if (!p.rooms.length && wired) {
     title = 'Where is your MDF?'
     text = 'Select Add MDF and click its location on the floor. The cable schedule will update for every AP.'
-    action = primary('tool:MDF', 'Add MDF', 'Server')
   } else if (!p.ppm) {
     title = 'Review your scale'
     text = 'Check the estimated size to calculate coverage and cable runs for the APs already on the map.'
@@ -339,19 +428,14 @@ function nextStep(p, s) {
   } else return ''
   return `<div class="nextStep"><div>${icon('ArrowRight', 15)}${title}</div><p>${text}</p>${action}</div>`
 }
-function roomControls() {
-  return `<div class="split">${btn('tool:MDF', 'Server', 'Add MDF')}${btn('tool:IDF', 'Network', 'Add IDF')}</div>`
-}
-const noRoom = () => note('Mark an MDF or IDF to check cable reach.') + roomControls()
+const noRoom = () => note('Choose Add MDF or Add IDF above the map to check cable reach.')
 export function cableSummary(p, s) {
   const ok = s.wires.filter((w) => w && w.status !== 'over').length
   const longest = Math.max(...s.wires.map((w) => w?.total ?? 0), 0)
   const near = s.wires.filter((w) => w?.status === 'near').length
   const over = p.aps.length - ok
   return !p.rooms.length
-    ? roomShortcuts(p)
-      ? note('Add an MDF or IDF below to see cable lengths.')
-      : noRoom()
+    ? noRoom()
     : !p.aps.length || !p.ppm
       ? row('Equipment rooms', p.rooms.length)
       : `<div class="checkline ${over ? 'alert' : near ? 'amber' : ''}">${icon(over || near ? 'TriangleAlert' : 'CircleCheck', 19)}<span>${over ? over + ' over limit' : near ? near + ' near limit' : 'All runs within limits'}</span><b>${ok}/${p.aps.length}</b></div>` +
@@ -374,7 +458,7 @@ function overview(p, s) {
     <div class="figures">${row('Access points', p.aps.length)}${row('2+ APs', percent(t.secondary, t.n))}
     ${btn('layer', '', `<span>Gap samples</span><b>${t.gaps}</b>`, 'gap' + (t.gaps ? ' hot' : ''), 'title="Toggle gaps only"')}</div></div>`
     : p.aps.length && p.ppm
-      ? note('Check the antenna gain and coverage area.')
+      ? note('Check the scale and coverage area.')
       : row('Access points', p.aps.length)
   return (
     head('Plan overview', false, tiny('settings', 'SlidersHorizontal', 'Planning settings')) +
@@ -402,15 +486,18 @@ function overview(p, s) {
         ) +
         sect(
           'Access points',
-          modelMenu(c) +
-            gain(c) +
+          areaSummary(p) +
+            modelMenu(c) +
+            (p.aps.some((a) => equipment(p, a).assumed)
+              ? '<small class="apEvidence">AP-634 assumes AP-ANT-311 · 5 dBi net. Check the antenna in settings.</small>'
+              : '') +
             row('Mounting height', ft(c.height)) +
             row('Target spacing', ft(c.spacing)),
           tabButton('settings', 'Edit'),
         ) +
         sect(
           'Cable runs',
-          cableSummary(p, s) + (p.rooms.length && !roomShortcuts(p) ? roomControls() : ''),
+          cableSummary(p, s),
           tabButton('view:cabling', 'Details ' + icon('ChevronRight', 13)),
         ) +
         (p.image ? row('OpenAI', esc(aiStatus(p))) : '') +
@@ -445,11 +532,7 @@ function cabling(p, s) {
         ) +
         sect(
           'Equipment rooms',
-          (roomShortcuts(p)
-            ? !p.rooms.length
-              ? note('Add an MDF or IDF below to start the cable schedule.')
-              : ''
-            : roomControls()) +
+          (!p.rooms.length ? noRoom() : '') +
             p.rooms
               .map((r, i) =>
                 btn(
@@ -534,11 +617,7 @@ function assumptions(p, s, cableOnly = false) {
                 btn('help', 'BookOpen', 'How estimates work', 'wide'),
             ),
     ) +
-    foot(
-      !cableOnly && pendingLayout(p) && (c.model !== 'AP-634' || c.gain != null)
-        ? auto(p, s)
-        : primary('home', 'Done', 'Check'),
-    )
+    foot(!cableOnly && pendingLayout(p) ? auto(p, s) : primary('home', 'Done', 'Check'))
   )
 }
 function drawingPanel(p, s) {
@@ -590,10 +669,7 @@ function drawingPanel(p, s) {
               'wide',
             ),
         ) +
-        sect(
-          'Place equipment',
-          (roomShortcuts(p) ? '' : roomControls()) + btn('tool:aps', 'Wifi', 'Add one AP manually', 'wide'),
-        ) +
+        sect('Place equipment', btn('tool:aps', 'Wifi', 'Add one AP manually', 'wide')) +
         note('Click any wall, rack or marker to inspect it. Drag APs and rooms to move them.'),
     ) +
     planActions(p, s)
@@ -876,7 +952,9 @@ function inspect(p, s) {
     body =
       sect(
         'Access point',
-        row('Hardware', 'Aruba ' + p.cfg.model) +
+        row('Hardware', 'Aruba ' + equipment(p, q).model) +
+          apFields(p, q, i) +
+          '<small class="apEvidence">Changing area or model pins this AP for replanning.</small>' +
           row('Mounting height', ft(p.cfg.height)) +
           (s.issues[i]?.length ? note(s.issues[i].join(' · '), 'warn') : '') +
           btn(
@@ -951,17 +1029,15 @@ function inspect(p, s) {
             : mountOption(q.mountOnly)),
     )
   }
-  const addRooms = k === 'rooms' || (k === 'aps' && p.rooms.length)
-  return (
-    head(title) +
-    content(body) +
-    foot(
-      (addRooms ? '<div class="roomActions">' + roomControls() + '</div>' : '') +
-        btn('delete', 'Trash2', 'Remove ' + title, 'danger wide'),
-    )
-  )
+  return head(title) + content(body) + foot(btn('delete', 'Trash2', 'Remove ' + title, 'danger wide'))
 }
 export function panel(p, s) {
+  if (s.panel === 'apList')
+    return (
+      head('Access points') +
+      content(apInventory(p, s)) +
+      foot(btn('csv', 'Download', 'Download AP list (CSV)', 'wide', p.aps.length ? '' : 'disabled'))
+    )
   if (s.proposals && p.suggestions) return detections(p, s)
   if (s.tool === 'scale') return scalePanel(p, s)
   if (!['pan', 'select'].includes(s.tool)) return toolPanel(p, s)
@@ -995,7 +1071,6 @@ export function panel(p, s) {
               )
               .join(''),
           ) +
-          roomControls() +
           note(
             'Click another point on the floor to compare the estimate. Actual signal depends on antenna direction, stock, client and site conditions.',
           ),

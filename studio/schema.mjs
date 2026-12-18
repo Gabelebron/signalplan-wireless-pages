@@ -52,6 +52,19 @@ export function validate(p) {
   if (p.projectId !== undefined) assert(validId(p.projectId))
   if (p.mapName !== undefined)
     assert(typeof p.mapName === 'string' && p.mapName.trim().length > 0 && p.mapName.length <= 120)
+  const spaces = (items) =>
+    list(
+      items,
+      32,
+      (r) =>
+        rect(r) &&
+        r.x + r.w <= p.w + 0.01 &&
+        r.y + r.h <= p.h + 0.01 &&
+        ['office', 'warehouse'].includes(r.kind),
+    )
+  if (p.spaces !== undefined) spaces(p.spaces)
+  if (p.suggestions?.spaces !== undefined) spaces(p.suggestions.spaces)
+  if (p.cfg.byArea !== undefined) assert(typeof p.cfg.byArea === 'boolean')
   if (p.layoutDensity !== undefined) assert(['balanced', 'standard'].includes(p.layoutDensity))
   if (p.analyzedAt !== undefined)
     assert(Number.isSafeInteger(p.analyzedAt) && range(p.analyzedAt, 1, 8640000000000000))
@@ -65,6 +78,8 @@ export function validate(p) {
       point(q) &&
       Number.isSafeInteger(q.id) &&
       q.id > 0 &&
+      (q.area === undefined || ['office', 'warehouse'].includes(q.area)) &&
+      (q.model === undefined || (typeof q.model === 'string' && Object.hasOwn(models, q.model))) &&
       (!q.room || p.rooms.some((r) => r.id === q.room)) &&
       (!q.via || (Array.isArray(q.via) && q.via.length <= 500 && q.via.every(point))),
   )

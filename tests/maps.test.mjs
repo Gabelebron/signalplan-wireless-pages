@@ -12,7 +12,7 @@ import {
   mapMeta,
 } from '../studio/maps.mjs'
 import { projectList, mapList, nameForm } from '../studio/catalog.mjs'
-import { panel } from '../studio/ui.mjs'
+import { panel, layoutTools } from '../studio/ui.mjs'
 import { listingPatch } from '../studio/projects.mjs'
 import { observations } from '../studio/analysis.mjs'
 import { prepareLayout, calculateLayout } from '../studio/planning.mjs'
@@ -97,7 +97,7 @@ test('setup always offers room tools and an explicit AI action before and after 
     s = { panel: 'setup', tool: 'select', aiConnected: true, mapCount: 2 }
   for (const ppm of [0, 10]) {
     p.ppm = ppm
-    const html = panel(p, s)
+    const html = layoutTools(p, s) + panel(p, s)
     assert.match(html, /Analyze with AI/)
     assert.match(html, /API charges apply/)
     assert.match(html, /Add MDF/)
@@ -113,7 +113,8 @@ test('setup always offers room tools and an explicit AI action before and after 
 test('printed scales are displayed for confirmation before local AP placement', () => {
   const p = newPlan()
   p.scaleHint = { ratio: 200, pxPerPoint: 5 }
-  const html = panel(p, { panel: 'setup', tool: 'select', aiConnected: true, mapCount: 1 })
+  const html =
+    layoutTools(p, {}) + panel(p, { panel: 'setup', tool: 'select', aiConnected: true, mapCount: 1 })
   assert.match(html, /Printed scale 1:200/)
   assert.match(html, /Use printed scale/)
   assert.match(html, /Add MDF/)

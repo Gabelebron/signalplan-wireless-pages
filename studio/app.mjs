@@ -1,7 +1,8 @@
 import {
   clamp,
   defaults,
-  models,
+  editEquipment,
+  useArea,
   materials,
   box,
   bounds,
@@ -59,6 +60,7 @@ import { designForm, designChanged, designHelper, readDesign, connectionPanel } 
 import { savedPreferences, applyDesign, rackStyle } from './preferences.mjs'
 import {
   calculateLayout,
+  editProposal,
   selectDensity,
   featureSelection,
   nextRoom,
@@ -423,6 +425,7 @@ function afterScale() {
     p.suggestions &&
     (p.suggestions.walls.length ||
       p.suggestions.racks.length ||
+      p.suggestions.spaces?.length ||
       p.suggestions.zones?.length ||
       p.suggestions.omit?.length ||
       p.suggestions.rooms?.length ||
@@ -574,7 +577,7 @@ function calculateInBackground(plan, signal) {
       }
     }
     try {
-      worker = new Worker(new URL('./placement-worker.mjs?v=16', import.meta.url), { type: 'module' })
+      worker = new Worker(new URL('./placement-worker.mjs?v=17', import.meta.url), { type: 'module' })
       signal.addEventListener('abort', cancel, { once: true })
       worker.onmessage = ({ data }) => finish(data.layout, data.error)
       worker.onerror = (e) => {
@@ -587,14 +590,16 @@ function calculateInBackground(plan, signal) {
     }
   })
 }
-function drawPreview() {
+function drawPreview(keep = false) {
+  const scroll = keep ? modal.querySelector('.previewInfo')?.scrollTop : 0
   dialog(hasAnalysis(p) ? 'Review layout' : 'Review proposed layout', layoutReview(p, preview, s.stats))
+  if (scroll) modal.querySelector('.previewInfo').scrollTop = scroll
 }
-async function autoPlan(extraRooms, view = 'coverage', goal) {
+async function autoPlan(extraRooms, view = 'coverage', goal, mode) {
   const base = p
   const previous = preview?.base === base ? preview : null
   const resume = s.previewFor === base ? s.previewOptions : null
-  const preference = previous?.density ?? resume?.density
+  const preference = mode ?? previous?.density ?? resume?.density
   if (!extraRooms) extraRooms = resume?.rooms || []
   goal ??= previous?.floor.cfg.redundancy ?? resume?.goal
   s.previewFor = null
@@ -604,12 +609,8 @@ async function autoPlan(extraRooms, view = 'coverage', goal) {
     setTool('scale')
     return notify('Confirm one printed distance before placing APs.')
   }
-  if (!radio(plan)) {
-    reset()
-    s.panel = 'settings'
-    render()
-    return notify('Enter the external antenna gain for this AP.')
-  }
+  const pins = previous?.floor.aps.filter((a) => a.locked) ?? resume?.pins
+  if (pins) plan.aps = pins
   if (extraRooms.length) {
     plan.rooms = [...plan.rooms]
     extraRooms = extraRooms.map((q) => {
@@ -628,7 +629,7 @@ async function autoPlan(extraRooms, view = 'coverage', goal) {
       ' walls and ' +
       plan.racks.length +
       ' rack rows for ' +
-      esc(plan.cfg.model) +
+      (useArea(plan.cfg) ? 'indoor' : esc(plan.cfg.model)) +
       ' coverage. ' +
       (plan.rooms.length
         ? 'Testing cable reach from ' +
@@ -658,13 +659,16 @@ async function autoPlan(extraRooms, view = 'coverage', goal) {
         btn('close', 'ArrowLeft', 'Review plan', 'wide'),
     )
   }
-  showDensity({ ...proposal, base, view, extraRooms }, preference ?? proposal.density)
+  showDensity(
+    { ...proposal, base, view, extraRooms, listOpen: previous?.listOpen || false },
+    preference ?? proposal.density,
+  )
 }
-function showDensity(proposal, preference) {
+function showDensity(proposal, preference, keep = false) {
   preview = selectDensity(proposal, preference)
   preview.heat = heatImage(preview.stats, preview.floor.cfg.target)
   preview.error = ''
-  drawPreview()
+  drawPreview(keep)
 }
 function markPreview(e, svg) {
   if (!preview?.marking || preview.base !== p) return
@@ -1127,7 +1131,7 @@ async function teamPanel() {
       row('Service', msg) +
       btn('ai', 'Sparkles', 'Team AI connection', 'wide') +
       (admin
-        ? '<details><summary>Always-on AI service</summary><p>Keep AI available when your computer is off. <a href="./signalplan-cloud.zip?v=15" download>Download Windows setup</a>, extract all files and run <b>Set up hosted AI.cmd</b> as the Firebase project administrator. Enter your OpenAI key at the Firebase secret prompt. Hosting and API charges may apply.</p><p>After setup, check the service below. This check does not submit a drawing.</p>' +
+        ? '<details><summary>Always-on AI service</summary><p>Keep AI available when your computer is off. <a href="./signalplan-cloud.zip?v=17" download>Download Windows setup</a>, extract all files and run <b>Set up hosted AI.cmd</b> as the Firebase project administrator. Enter your OpenAI key at the Firebase secret prompt. Hosting and API charges may apply.</p><p>After setup, check the service below. This check does not submit a drawing.</p>' +
           btn(
             'toggleCloud',
             'Server',
@@ -1203,6 +1207,7 @@ async function analyzePlan(ai) {
       (props.walls.length ||
         props.racks.length ||
         props.rooms.length ||
+        props.spaces?.length ||
         props.zones?.length ||
         props.omit?.length ||
         props.boundary)
@@ -1283,13 +1288,13 @@ function help() {
   <li><b>Analyze a map.</b> Analyze with AI sends this drawing, settings and instructions to OpenAI and can incur charges. A layout opens as soon as measurements are ready. Use Design & AI to run a new analysis if needed.</li>
   <li><b>Check the scale.</b> D1, D2 and similar tags identify measurements. When enough agree, a preview opens automatically after AI analysis. If asked for a distance, select a printed length and check the two endpoints, or click two points and enter the distance in feet.</li>
   <li><b>Compare layouts.</b> Standard shows the initial design. Balanced tries to reduce the AP count and spread out close pairs. Choose a goal of one or two APs at each location. The 2+ APs figure shows the estimated area served by two or more APs at your signal target. Compare layouts reopens these controls without an AI request.</li>
-  <li><b>Check the preview.</b> Blue circles are APs. Use Drawing to inspect walls and rack rows. Choose Add MDF or Add IDF and click its location on the map. Repeat for additional rooms. The preview recalculates APs and cable runs.</li>
+  <li><b>Check the preview.</b> Open AP list to check every mount. Blue means office and purple means warehouse. In Cabling, check the ring for the area and the center for cable status. Change the area or model to correct a guess. Corrections pin that location. Use Drawing to inspect walls and rack rows. Choose Add MDF or Add IDF and click its location on the map. Repeat for additional rooms. The preview recalculates APs and cable runs.</li>
   <li><b>Save the layout.</b> Choose Apply estimate or Apply layout. Coverage shows estimated signal. Cabling lists runs in feet. Click a run to trace tray bends and check allowances. Verify scale, mount heights, coverage and routes on site.</li>
   <li><b>Make changes.</b> After applying, choose Add IDF to mark another room. Cable lengths update and AP locations stay put. Use Compare layouts to review a new placement. Add one AP manually waits for a map click. Manually placed or moved APs stay pinned until you unpin them.</li></ol>
   <details><summary>Why are there no APs yet?</summary><p>Wait for the scan to finish. After AI analysis the preview opens automatically. If you closed it, choose Review layout. Check the estimated size and the building outline before applying. If the scale is uncertain, zoom to a long printed distance, click its two endpoints, enter the length in feet and choose Use distance. Adding an MDF locates the cable origin. Apply the preview to see the APs in Coverage and runs in Cabling.</p></details>
   <details><summary>What the measurements mean</summary><p>On drawings without units, several spans in both directions can support a preview assuming millimeters. Verify the units and a known distance first. The spread compares the largest and smallest scale estimates in a matching group. It does not measure real-world accuracy. Printed dimensions can differ from a drawing marked NTS (not to scale). Verify a long reference on site. Selecting a numbered length zooms to its endpoints.</p></details>
   <details><summary>How signal estimates work</summary><p>A 5.2 GHz log-distance model uses the lower of AP transmit power and client EIRP, plus AP gain, minus reserve, 46.77 dB at 3.28 ft, distance loss and barrier losses. Distance includes the height difference. Path loss grows by 10 × n × log₁₀(distance in feet / 3.28084).</p>
-  <p>AP-635 and AP-565EX use published 5 GHz peak gains. AP-634 needs an external gain after cable loss. Peak gain in every direction is optimistic. This model has no 3D antenna patterns, stock database, interference or capacity simulation.</p>
+  <p>AP-635 and AP-565EX use published 5 GHz peak gains. AP-634 assumes a direct-mounted AP-ANT-311 at 5 dBi net on 5 GHz. Check the installed antenna and adjust net gain in Design &amp; AI if needed. Peak gain in every direction is optimistic. This model has no 3D antenna patterns, stock database, interference or capacity simulation.</p>
   <p>Walls and racks use editable assumptions. Samples exclude racks and omitted areas. The planner tests a grid against clearance, spacing, signal and reach. It favors new coverage and lower cable lengths. An AP left pinned may violate limits.</p></details>
   <details><summary>What the cable checks mean</summary><p>Automatic routes use the nearest marked room by horizontal plus vertical map distance. The two right-angle paths have the same length. The planner prefers an indoor path where available, then fewer obstructions. Trace bends for tray routes. Review crossings and verify both limits on site.</p></details>
   <p class="muted">Scroll to zoom. Drag empty space to pan. Esc cancels a tool. Ctrl+Z undoes edits. Changes save to the shared team project. Wait for Shared · Saved before closing.</p>
@@ -1568,18 +1573,42 @@ async function action(cmd) {
     case 'fit':
       fit()
       break
+    case 'layoutMode':
+      return autoPlan(undefined, 'coverage', undefined, arg)
+    case 'layoutGoal':
+      return autoPlan(undefined, 'coverage', arg)
+    case 'apList': {
+      if (s.panel === 'apList') home()
+      else {
+        reset()
+        s.panel = 'apList'
+        s.showPins = true
+      }
+      break
+    }
+    case 'previewList':
+      if (preview?.base !== p) return
+      preview.listOpen = !preview.listOpen
+      preview.marking = null
+      preview.selection = null
+      return drawPreview()
+    case 'previewPick':
+      if (preview?.base !== p || !preview.floor.aps[+arg]) return
+      preview.selection = { kind: 'aps', index: +arg }
+      preview.marking = null
+      return drawPreview(true)
     case 'layouts':
     case 'auto':
       return autoPlan()
     case 'goal':
-      if (!preview || preview.base !== p || preview.marking || !['single', 'dual'].includes(arg)) return
+      if (!preview || preview.base !== p || !['single', 'dual'].includes(arg)) return
       if ((preview.floor.cfg.redundancy || 'single') === arg) return
       await autoPlan(preview.extraRooms, preview.view, arg)
       modal.querySelector('[data-act="goal:' + arg + '"]')?.focus({ preventScroll: true })
       return
     case 'density':
-      if (!preview || preview.base !== p || preview.marking || !['balanced', 'standard'].includes(arg)) return
-      showDensity(preview, arg)
+      if (!preview || preview.base !== p || !['balanced', 'standard'].includes(arg)) return
+      showDensity({ ...preview, selection: null, marking: null }, arg)
       modal.querySelector('[data-act="density:' + arg + '"]')?.focus({ preventScroll: true })
       return
     case 'previewView':
@@ -1587,7 +1616,8 @@ async function action(cmd) {
     case 'previewRoomStop':
       if (!preview || preview.base !== p) return
       preview.error = ''
-      preview.marking = id === 'previewRoom' ? arg : null
+      preview.marking = id === 'previewRoom' && preview.marking !== arg ? arg : null
+      preview.selection = null
       preview.view = id === 'previewView' ? arg : 'cabling'
       return drawPreview()
     case 'undoPreviewRoom':
@@ -1599,6 +1629,7 @@ async function action(cmd) {
         s.previewFor = p
         s.previewOptions = {
           rooms: preview.extraRooms,
+          pins: preview.floor.aps.filter((a) => a.locked),
           goal: preview.floor.cfg.redundancy,
           density: preview.density,
         }
@@ -1750,6 +1781,18 @@ modal.addEventListener('cancel', (e) => {
   }
 })
 modal.addEventListener('change', (e) => {
+  const { apField, apIndex } = e.target.dataset
+  if (apField && preview?.base === p) {
+    const updated = editProposal(preview, +apIndex, apField, e.target.value)
+    showDensity(
+      { ...updated, selection: { kind: 'aps', index: +apIndex }, marking: null },
+      updated.density,
+      true,
+    )
+    return modal
+      .querySelector('[data-ap-index="' + apIndex + '"][data-ap-field="' + apField + '"]')
+      ?.focus({ preventScroll: true })
+  }
   if (e.target.id.startsWith('pref-')) designChanged(e.target.id.slice(5))
 })
 modal.addEventListener('input', (e) => {
@@ -1797,6 +1840,13 @@ side.addEventListener('change', (e) => {
     key = input.id,
     sel = s.selection,
     q = sel && p[sel.kind][sel.index]
+  const { apField, apIndex } = input.dataset
+  if (apField && p.aps[+apIndex]) {
+    change(() => editEquipment(p.aps[+apIndex], apField, input.value), true)
+    return side
+      .querySelector('[data-ap-index="' + apIndex + '"][data-ap-field="' + apField + '"]')
+      ?.focus({ preventScroll: true })
+  }
   if (key === 'unit') {
     s.unit = input.value
     s.known = $('known').value
@@ -1841,7 +1891,10 @@ side.addEventListener('change', (e) => {
   change(() => {
     if (input.hasAttribute('data-feet')) {
       p.cfg[key] = clamp(fromFeet(input.valueAsNumber), ...limits[key])
-    } else p.cfg[key] = key === 'model' ? input.value : input.valueAsNumber
+    } else if (key === 'model') {
+      p.cfg.byArea = input.value === 'auto'
+      p.cfg.model = p.cfg.byArea ? 'AP-635' : input.value
+    } else p.cfg[key] = key === 'gain' && !input.value ? null : input.valueAsNumber
   }, true)
 })
 function point(e) {

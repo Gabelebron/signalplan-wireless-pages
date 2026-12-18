@@ -1,5 +1,5 @@
 import { account } from './team.mjs'
-import { models, materials, defaults } from './engine.mjs'
+import { models, materials, defaults, useArea, effectiveGain } from './engine.mjs'
 import { inFeet, fromFeet } from './units.mjs'
 
 export const choices = {
@@ -23,7 +23,7 @@ export const choices = {
   model: Object.fromEntries(Object.keys(models).map((x) => [x, 'Aruba ' + x])),
 }
 export const fallback = {
-  facility: 'warehouse',
+  facility: 'mixed',
   primaryDevice: 'mixed',
   rackLoad: 'Stocked rack',
   priority: 'balanced',
@@ -92,8 +92,10 @@ export const designKeys = [
   'channelLimit',
 ]
 export const feetFields = ['height', 'spacing', 'rise', 'device', 'channelLimit']
-export const preferences = (c) =>
-  Object.fromEntries(designKeys.map((k) => [k, c[k] ?? fallback[k] ?? defaults[k] ?? null]))
+export const preferences = (c) => ({
+  ...Object.fromEntries(designKeys.map((k) => [k, c[k] ?? fallback[k] ?? defaults[k] ?? null])),
+  byArea: useArea(c),
+})
 export const rackStyle = (cfg) => {
   const material = cfg.rackLoad ?? fallback.rackLoad
   return { material, loss: materials[material] }
@@ -118,7 +120,8 @@ export function brief(p) {
     ...data,
     targetDbm: c.target,
     clientEirpDbm: c.client,
-    externalGainDbi: c.model === 'AP-634' ? c.gain : null,
+    model: useArea(c) ? 'Office AP-635 / warehouse AP-634' : c.model,
+    externalGainDbi: useArea(c) || c.model === 'AP-634' ? effectiveGain(c, 'AP-634') : null,
     additionalInstructions: p.instructions || '',
   }
 }

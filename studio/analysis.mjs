@@ -149,6 +149,22 @@ export function observations(p, raw) {
       continue
     suggestions[key].push(key === 'omit' ? { ...r, mountOnly: true } : r)
   }
+  // Only annotated work areas on the active floor inform hardware selection.
+  const spaces = []
+  for (const item of list(raw?.spaces, 32)) {
+    const a = point(item?.a),
+      b = point(item?.b)
+    if (!a || !b || !['office', 'warehouse'].includes(item.kind)) continue
+    const r = box(a, b)
+    if (
+      r.w < 3 ||
+      r.h < 3 ||
+      !inside({ x: r.x + r.w / 2, y: r.y + r.h / 2 }, suggestions.boundary || p.outline)
+    )
+      continue
+    spaces.push({ ...r, kind: item.kind })
+  }
+  if (spaces.length) suggestions.spaces = spaces
   const review = list(raw?.checks, 8)
     .filter((t) => notesOK(t) && t.trim())
     .map((t) => t.trim().slice(0, 220))

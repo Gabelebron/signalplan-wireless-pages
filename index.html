@@ -12,14 +12,14 @@
       name="description"
       content="Design a wireless floor plan, review AP coverage and estimate copper cable runs to your MDFs and IDFs."
     />
-    <link rel="stylesheet" href="./studio/studio.css?v=16" />
+    <link rel="stylesheet" href="./studio/studio.css?v=17" />
     <script type="importmap">
       {
         "imports": {
           "./assets/index-Dtf3ST1U.js": "./studio/preload.mjs",
-          "./studio/preview.mjs": "./studio/preview.mjs?v=16",
-          "./studio/balance.mjs": "./studio/balance.mjs?v=15",
-          "./studio/planning.mjs": "./studio/planning.mjs?v=16",
+          "./studio/preview.mjs": "./studio/preview.mjs?v=17",
+          "./studio/balance.mjs": "./studio/balance.mjs?v=17",
+          "./studio/planning.mjs": "./studio/planning.mjs?v=17",
           "./studio/shading.mjs": "./studio/shading.mjs?v=15",
           "./studio/bands.mjs": "./studio/bands.mjs?v=15",
           "./studio/dimensions.mjs": "./studio/dimensions.mjs?v=15",
@@ -29,26 +29,26 @@
           "./studio/catalog.mjs": "./studio/catalog.mjs?v=14",
           "./studio/projects.mjs": "./studio/projects.mjs?v=14",
           "./studio/relay.mjs": "./studio/relay.mjs?v=13",
-          "./studio/schema.mjs": "./studio/schema.mjs?v=16",
-          "./studio/analysis.mjs": "./studio/analysis.mjs?v=15",
-          "./studio/engine.mjs": "./studio/engine.mjs?v=15",
-          "./studio/preferences.mjs": "./studio/preferences.mjs?v=13",
-          "./studio/design.mjs": "./studio/design.mjs?v=16",
+          "./studio/schema.mjs": "./studio/schema.mjs?v=17",
+          "./studio/analysis.mjs": "./studio/analysis.mjs?v=17",
+          "./studio/engine.mjs": "./studio/engine.mjs?v=17",
+          "./studio/preferences.mjs": "./studio/preferences.mjs?v=17",
+          "./studio/design.mjs": "./studio/design.mjs?v=17",
           "./studio/access.mjs": "./studio/access.mjs?v=13",
           "./studio/signin.mjs": "./studio/signin.mjs?v=13",
           "./studio/firebase-sdk.mjs": "./studio/firebase-sdk.mjs?v=13",
           "./studio/team.mjs": "./studio/team.mjs?v=13",
-          "./backend/engineering.mjs": "./backend/engineering.mjs?v=15",
+          "./backend/engineering.mjs": "./backend/engineering.mjs?v=17",
           "./studio/imports.mjs": "./studio/imports.mjs?v=13",
           "./studio/maps.mjs": "./studio/maps.mjs?v=14",
-          "./studio/map.mjs": "./studio/map.mjs?v=15",
-          "./studio/ui.mjs": "./studio/ui.mjs?v=16",
+          "./studio/map.mjs": "./studio/map.mjs?v=17",
+          "./studio/ui.mjs": "./studio/ui.mjs?v=17",
           "./studio/sample.mjs": "./studio/sample.mjs?v=13",
-          "./studio/storage.mjs": "./studio/storage.mjs?v=14"
+          "./studio/storage.mjs": "./studio/storage.mjs?v=17"
         }
       }
     </script>
-    <script type="module" src="./studio/app.mjs?v=16"></script>
+    <script type="module" src="./studio/app.mjs?v=17"></script>
   </head>
   <body>
     <section id="login" aria-labelledby="signTitle">
@@ -139,6 +139,7 @@
       </div>
     </section>
     <main hidden inert>
+      <nav id="layoutBar" aria-label="Layout and equipment"></nav>
       <section id="stage" aria-label="Interactive floor plan">
         <svg
           id="map"

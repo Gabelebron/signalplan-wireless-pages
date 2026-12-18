@@ -17,7 +17,7 @@ import { hasAnalysis, readyForPreview } from './planning.mjs'
 import { admin, hosted } from './team.mjs'
 import { hosting } from './relay.mjs'
 import { inFeet, fromFeet } from './units.mjs'
-import { clamp } from './engine.mjs'
+import { clamp, effectiveGain } from './engine.mjs'
 import { mapTitle } from './maps.mjs'
 import { instructions } from '../backend/engineering.mjs'
 
@@ -34,7 +34,7 @@ const labels = {
   height: 'Mounting height',
   spacing: 'Target spacing',
   channelLimit: 'Maximum channel',
-  gain: 'External antenna gain',
+  gain: 'AP-634 net gain override (optional)',
   client: 'Client EIRP',
   device: 'Client height',
   rise: 'Cable rise + drop',
@@ -46,6 +46,13 @@ export function designForm(p) {
   const c = preferences(p.cfg)
   const field = (k) => {
     const id = key(k)
+    if (k === 'model')
+      return select(
+        id,
+        'AP assignment',
+        { auto: 'By area · 635 / 634', ...choices.model },
+        c.byArea ? 'auto' : c.model,
+      )
     if (choices[k]) return select(id, labels[k], choices[k], c[k])
     const feet = feetFields.includes(k),
       fmt = (v) => (feet ? inFeet(v) : v)
@@ -59,7 +66,7 @@ export function designForm(p) {
       min,
       max,
       'any',
-      'required',
+      k === 'gain' ? 'placeholder="5"' : 'required',
     )
   }
   const notes = p.instructions || ''
@@ -70,7 +77,7 @@ export function designForm(p) {
   ${btn('designConnection', paired() ? 'Settings2' : 'Plus', paired() ? 'Connection' : 'Connect AI', 'link')}</div>
   <div class="designHead"><h3>Design preferences</h3>${saved ? btn('loadDesign', 'RotateCcw', 'Use my defaults', 'link') : ''}</div>
   <div class="designGrid">${['facility', 'primaryDevice', 'model', 'height', 'target', 'channelLimit', 'rackLoad', 'priority', 'redundancy'].map(field).join('')}</div>
-  <div id="gainField">${field('gain')}</div>
+  <div id="gainField" class="antennaChoice">${field('gain')}<small>AP-634 uses an external antenna. The default AP-ANT-311 estimate is 6 dBi peak less 1 dB internal loss. Leave blank for 5 dBi or enter the installed net gain. AP-635 uses integrated antennas.</small></div>
   <small class="designHint" id="profileHint" role="status">Changing facility or device fills in editable starting values. The fixed cable limit stays at 295.3 ft.</small>
   <details id="advancedDesign"><summary>Client, spacing and cable assumptions</summary>
   <div class="designGrid small">${['client', 'device', 'spacing', 'rise'].map(field).join('')}</div>
@@ -94,6 +101,10 @@ export function designForm(p) {
 function setValues(values, meters = false) {
   for (const [k, v] of Object.entries(values)) {
     if (!input(k)) continue
+    if (k === 'model' && values.byArea) {
+      input(k).value = 'auto'
+      continue
+    }
     input(k).value =
       meters && feetFields.includes(k) ? (k === 'channelLimit' && v === 100 ? 328.1 : inFeet(v)) : (v ?? '')
   }
@@ -117,8 +128,7 @@ export function designChanged(k) {
         device +
         ' ft. Verify the weakest device you use.'
   }
-  $('gainField').hidden = input('model').value !== 'AP-634'
-  input('gain').disabled = $('gainField').hidden
+  input('gain').placeholder = String(effectiveGain({ gain: null }, 'AP-634'))
   if (k === 'priority' && input(k).value === 'zones')
     $('profileHint').textContent =
       'Use Drawing → Mark priority area, or describe the area below for AI review.'
@@ -161,7 +171,11 @@ export function readDesign(p) {
       return
     }
     const v = el.valueAsNumber
-    if (choices[k]) cfg[k] = el.value
+    if (k === 'model') {
+      cfg.byArea = el.value === 'auto'
+      cfg.model = cfg.byArea ? 'AP-635' : el.value
+    } else if (k === 'gain' && el.value === '') cfg.gain = null
+    else if (choices[k]) cfg[k] = el.value
     else if (k === 'channelLimit') cfg[k] = Math.min(100, fromFeet(v))
     else {
       const base = feetFields.includes(k) ? inFeet(cfg[k]) : cfg[k]
@@ -173,13 +187,16 @@ export function readDesign(p) {
     update = $('updateRacks')?.checked
   if ($('saveDefaults').checked) rememberPreferences(cfg)
   const changed =
-    update || notes !== (p.instructions || '') || designKeys.some((k) => cfg[k] !== preferences(p.cfg)[k])
+    update ||
+    cfg.byArea !== preferences(p.cfg).byArea ||
+    notes !== (p.instructions || '') ||
+    designKeys.some((k) => cfg[k] !== preferences(p.cfg)[k])
   return { changed, apply: (plan) => applyDesign(plan, cfg, notes, update) }
 }
 export function connectionPanel(p, warning = '') {
   const status = warning ? note(esc(warning), 'warn') : ''
   const local = `<p>Pair once to make your computer the team’s AI host. Leave this tab and the helper open. Only signed-in teammates can request analysis.</p>
-    <ol><li><a href="./signalplan-ai.zip?v=15" download>Download the Windows helper</a> and extract the files.</li>
+    <ol><li><a href="./signalplan-ai.zip?v=17" download>Download the Windows helper</a> and extract the files.</li>
     <li>Run <b>Start SignalPlan AI.cmd</b> with Node.js 22 or later. Enter the key only in that window. You can save it encrypted for your Windows account.</li>
     <li>Enter its eight digits here. Allow the local connection if prompted.</li></ol>
     <label class="field">Pairing code<input id="pairCode" type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="00000000"></label>
