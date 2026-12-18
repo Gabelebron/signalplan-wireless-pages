@@ -10,7 +10,11 @@ Choose **Forgot password?** on the sign-in screen and enter your work email. Ope
 
 **Reset scope.** SignalPlan filters requests to the four approved work addresses. Firebase Authentication handles delivery to existing accounts and hosts the reset page. The browser filter cannot restrict independent calls to the shared Firebase Authentication service. Keep its roster in sync with the project rules when membership changes. Use `recipientDigest(email)` in `studio/access.mjs` locally to generate entries without checking addresses into the repository. These hashes are public and must never be used to authorize data access. Only the Firebase account IDs in the server rules grant project access.
 
-**Projects** shows the live catalog. Uploading a drawing, importing a JSON file or changing a plan writes to that catalog. A project link opens the same project for another approved user. The initial save includes the drawing. Further edits save settings, notes, APs and drawing features. A revision check blocks stale edits and offers reload, recovery export or a new shared project. Wait for **Shared · Saved** before closing a tab.
+**Projects** shows the shared list. After selecting or dropping a file, edit **Project name** and select **Create project**. For AI imports use **Create & analyze**. Cancel before confirmation to leave the workspace unchanged. Imports always get a new project ID. The suggested name includes the selected PDF sheet and a number when the team already has that name.
+
+Use the pencil beside any project to rename it. **Delete → Move to Trash** removes it from everyone’s active list. Choose **Undo** immediately or **Projects → Trash → Restore** later. All approved teammates can restore the original link, drawing and settings. Trash has no automatic expiry or permanent purge.
+
+Changes save to the team. A project link opens the same project for another approved user. The initial save includes the drawing. Further edits save settings, notes, APs and drawing features. A revision check blocks stale edits and offers reload, recovery export or a new shared project. Wait for **Shared · Saved** before closing a tab.
 
 The planner creates no browser drafts. Existing files from earlier releases are preserved. The administrator can import unmatched previous browser projects into the team using **Projects**. The legacy database state is a read-only recovery source for the same team. Team assignments are based on Firebase account IDs. When changing access, update only the signalplan rules with the approved IDs using the template in `scripts/rules.mjs`. Avoid granting read or write access at a parent path.
 
@@ -18,7 +22,7 @@ Distances, settings, CSV schedules and printed reports use feet. Areas use squar
 
 ## First floor
 
-1. Use **Import plan** or drop a PDF, PNG, JPG or WebP into the window. Select a sheet if needed. Importing creates a shared project. Use **Import with AI** to edit preferences before selecting a file.
+1. Use **Import plan** or drop a PDF, PNG, JPG or WebP into the window. Select a sheet if needed and confirm the project name before sharing. Use **Import with AI** to edit preferences before selecting a file.
 2. Check the suggested boundary. The importer looks for explicit length labels and matching dimension lines in the rendered plan. It can isolate a captioned floor plan from elevations across a clear divider. Click a numbered dimension to inspect its endpoints. When a printed scale is available, check the original print size before accepting it.
 3. If scale is missing, enter the width of the outlined area or click two points along a known dimension. For a rectangular room with a printed area, choose square feet or square metres, click opposite corners, and enter its area. Without two points, an area applies to the entire outlined polygon. Cross-check a second long dimension.
 4. Review orange suggestions. Click one to reject or restore it. The detector looks for long orthogonal strokes and repeated parallel rack outlines. It can miss oblique, broken, shaded or irregular structures and mistake text or title blocks for walls. Material and contents must be checked manually. Add missing segments and racks from the toolbar. Excluded regions can optionally retain signal samples.

@@ -85,7 +85,7 @@ export function designForm(p, importing = false) {
   <div class="designFoot">
     ${importing ? btn('close', '', 'Cancel') : btn('saveDesign', 'Check', 'Save design', send ? '' : 'primary')}
     ${!importing && p.ppm ? btn('previewDesign', 'Radio', 'Save & preview APs', send ? '' : 'outline') : ''}
-    ${send ? btn(importing ? 'chooseAI' : 'analyzeDesign', 'Sparkles', importing ? 'Choose file & analyze' : 'Analyze this plan', 'ai') : ''}
+    ${send ? btn(importing ? 'chooseAI' : 'analyzeDesign', 'Sparkles', importing ? 'Choose file' : 'Analyze this plan', 'ai') : ''}
   </div></div>`
 }
 

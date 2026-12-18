@@ -13,6 +13,7 @@ export async function sharedRead(id) {
   if (!validId(id)) throw Error('Invalid project link.')
   const [entry, image] = await Promise.all([value('projects/' + id), value('drawings/' + id)])
   if (!entry) throw Error('This shared project could not be opened.')
+  if (entry.trashed) throw Error('This project is in Trash. Restore it from Projects to open it.')
   const plan = validate({ ...JSON.parse(entry.body), key: id, image: image === 'sample' ? '' : image || '' })
   return { plan, revision: entry.revision }
 }
@@ -35,6 +36,57 @@ export async function sharedWrite(plan, revision = 0, operation = crypto.randomU
     ['projects/' + id]: { body: JSON.stringify(drawing), revision: meta.revision },
   }
   if (!revision) patch['drawings/' + id] = image || 'sample'
+  return commit(id, revision, operation, patch)
+}
+
+const listingChanged = 'The team changed this project. Refresh Projects and try again.'
+
+// Both records advance together so older edits cannot undo a deletion.
+// A trip to Trash never rewrites the drawing or the serialized plan.
+export function listingPatch(record, action, name, body, author, updated, operation) {
+  const { id, revision, trashed } = record
+  if (!validId(id) || !Number.isSafeInteger(revision) || !author) throw Error(listingChanged)
+  if (!['rename', 'trash', 'restore'].includes(action) || !!trashed !== (action === 'restore'))
+    throw Error(listingChanged)
+  const meta = {
+    name: record.name,
+    aps: record.aps,
+    walls: record.walls,
+    author,
+    updated,
+    operation,
+    revision: revision + 1,
+  }
+  const patch = {
+    ['catalog/' + id]: meta,
+    ['projects/' + id + '/revision']: meta.revision,
+  }
+  if (action === 'rename') {
+    const title = name.trim()
+    if (!title || title.length > 299) throw Error('Choose a name between 1 and 299 characters.')
+    meta.name = title
+    patch['projects/' + id + '/body'] = JSON.stringify({ ...JSON.parse(body), name: title })
+  } else {
+    if (action === 'trash') meta.trashed = true
+    patch['projects/' + id + '/trashed'] = action === 'trash' ? true : null
+  }
+  return patch
+}
+
+export async function updateListing(record, action, name) {
+  if (!account || !validId(record?.id)) throw Error(listingChanged)
+  let body
+  if (action === 'rename') {
+    const entry = await value('projects/' + record.id)
+    if (!entry || entry.revision !== record.revision || entry.trashed) throw Error(listingChanged)
+    body = entry.body
+  }
+  const operation = crypto.randomUUID()
+  const patch = listingPatch(record, action, name, body, account?.uid, sdk.serverTimestamp(), operation)
+  return commit(record.id, record.revision, operation, patch, true)
+}
+
+async function commit(id, revision, operation, patch, listing = false) {
   if (new TextEncoder().encode(JSON.stringify(patch)).length > 15500000)
     throw Error('Choose a smaller plan image for this shared project.')
   try {
@@ -42,13 +94,18 @@ export async function sharedWrite(plan, revision = 0, operation = crypto.randomU
   } catch (e) {
     const current = await value('catalog/' + id)
     if (current?.operation === operation) return current.revision
+    if (listing && current?.revision !== revision) throw Error(listingChanged)
+    if (current?.trashed)
+      throw Error(
+        'A teammate moved this project to Trash. Save your edits as a new shared project or export a recovery file.',
+      )
     if (current && current.revision !== revision)
       throw Error(
         'Another teammate saved a newer version. Reload it or keep your edits as a new shared project.',
       )
     throw Error('Could not save this project to the team. Check access and reconnect to retry.')
   }
-  return meta.revision
+  return revision + 1
 }
 export async function seedLegacy() {
   // Deterministic IDs and create-only revisions let two first logins safely race.

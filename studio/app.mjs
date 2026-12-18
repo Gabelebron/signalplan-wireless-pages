@@ -1,5 +1,6 @@
 import {
   clamp,
+  defaults,
   models,
   materials,
   box,
@@ -43,7 +44,16 @@ import { showSignIn, openingWorkspace } from './signin.mjs'
 import { hosting, observeHost } from './relay.mjs'
 import { designForm, designChanged, designHelper, readDesign, connectionPanel } from './design.mjs'
 import { savedPreferences, applyDesign, rackStyle } from './preferences.mjs'
-import { sharedList, sharedRead, sharedWrite, previousDrafts, seedLegacy, watchList } from './projects.mjs'
+import { nameForm, projectList, suggestedName, nameInUse, confirmTrash } from './catalog.mjs'
+import {
+  sharedList,
+  sharedRead,
+  sharedWrite,
+  updateListing,
+  previousDrafts,
+  seedLegacy,
+  watchList,
+} from './projects.mjs'
 
 const $ = (key) => document.getElementById(key)
 const map = $('map'),
@@ -51,7 +61,7 @@ const map = $('map'),
   modal = $('modal'),
   side = $('panel')
 let importingDesign,
-  requestedAnalysis,
+  incoming,
   previous = []
 let p,
   frame,
@@ -59,9 +69,8 @@ let p,
   history = [],
   future = [],
   preview,
-  pdf,
-  file,
   notifyId
+const emptyDesign = { cfg: defaults, racks: [], image: '' }
 const s = {
   view: 'coverage',
   tool: 'select',
@@ -168,18 +177,21 @@ async function flushed() {
   return !pendingWrite
 }
 function saveProblem() {
+  const inTrash = plans.find((r) => r.id === p?.key)?.trashed
   dialog(
     'Shared save stopped',
     note(esc(failure?.message || 'Waiting for the connection.'), 'warn') +
       '<p>Changes are still in this tab. Keep it open until your work is saved.</p>' +
-      btn('retrySave', 'RotateCcw', 'Retry save', 'wide') +
+      (inTrash ? '' : btn('retrySave', 'RotateCcw', 'Retry save', 'wide')) +
       btn('saveCopy', 'Folder', 'Save as a new shared project', 'wide primary') +
-      (revision ? btn('confirmReload', '', 'Reload team version', 'wide') : '') +
+      (revision
+        ? btn('confirmReload', '', inTrash ? 'Discard edits and view Trash' : 'Reload team version', 'wide')
+        : '') +
       btn('json', 'Download', 'Export recovery file', 'wide'),
   )
 }
 window.addEventListener('beforeunload', (e) => {
-  if (writing || pendingWrite) {
+  if (writing || pendingWrite || managing) {
     e.preventDefault()
     e.returnValue = ''
   }
@@ -220,6 +232,8 @@ function fitPlan(showScale = false) {
   s.pan = { x: b.x + b.w / 2 - p.w / 2, y: b.y + b.h / 2 - p.h / 2 + 8 * newBox.unit }
 }
 function openPlan(plan, fresh = false, version = 0) {
+  $('emptyWorkspace').hidden = true
+  document.querySelector('main').hidden = false
   revision = version
   failure = null
   p = plan
@@ -549,47 +563,47 @@ async function openShared(id, ready = false) {
     switching = false
   }
 }
+
+const activePlans = () => plans.filter((r) => !r.trashed)
+let showTrash = false,
+  managing = false
 function projectRows() {
   const target = $('projectRows')
-  if (!target) return
-  target.innerHTML =
-    plans
-      .map((r) =>
-        menu(
-          'open:' + r.id,
-          'Folder',
-          esc(r.name),
-          esc(r.aps) +
-            ' APs · ' +
-            esc(r.walls) +
-            ' walls · ' +
-            new Date(r.updated).toLocaleDateString() +
-            (r.id === p?.key ? ' · Open' : ''),
-        ),
-      )
-      .join('') || '<p class="muted">Import the first floor plan to start the team workspace.</p>'
+  if (!target || !modal.open) return
+  // Retire confirmations (including Undo) when the team changes that record.
+  const banner = modal.querySelector('.projectNotice')
+  if (banner?.dataset.record && !projectForAction(banner.dataset.record, banner.dataset.revision))
+    banner.remove()
+  const count = activePlans().length
+  $('activeCount').textContent = count
+  $('trashCount').textContent = plans.length - count
+  const sampleButton = modal.querySelector('[data-act="sample"]')
+  if (sampleButton) sampleButton.hidden = count > 0
+  target.innerHTML = projectList(plans, p?.key, showTrash)
 }
 const alreadyShared = (d) =>
   plans.some(
     (r) => r.id === d.key || (r.name === d.name && r.aps === d.aps.length && r.walls === d.walls.length),
   )
-async function projects(refresh = false, warning = '') {
+async function projects(refresh = false, feedback = '', trash = false, noticeRecord) {
   if (refresh) plans = await sharedList()
+  showTrash = trash
   const old = previous.filter((d) => !alreadyShared(d))
   dialog(
     'Projects',
-    (warning ? note(esc(warning), 'warn') : '') +
-      '<div class="stitle"><h3>Shared with the team</h3>' +
-      btn('refresh', 'RotateCcw', 'Refresh', 'link') +
-      '</div>' +
-      '<div id="projectRows" aria-live="polite"></div>' +
-      '<p class="muted">Every signed-in teammate can open and edit these projects. Changes save automatically.</p>' +
-      '<div class="split">' +
-      btn('import', 'Upload', 'Import plan', 'primary') +
-      (p && revision ? btn('rename', 'Pencil', 'Rename') : btn('team', 'Network', 'Team')) +
-      '</div>' +
-      (old.length
-        ? '<details class="oldPlans" open><summary>Bring previous work into the team</summary><p>Found ' +
+    `<div class="library">
+      <div class="projectToolbar">
+        ${btn('projects', 'Folder', 'Projects <span id="activeCount"></span>', 'tab', 'aria-pressed="' + !trash + '"')}
+        ${btn('trashList', 'Trash2', 'Trash <span id="trashCount"></span>', 'tab', 'aria-pressed="' + trash + '"')}
+        ${tiny('refresh', 'RotateCcw', 'Refresh projects')}
+        ${btn('import', 'Upload', 'Import plan', 'primary')}
+      </div>
+      ${feedback ? '<div class="projectNotice" role="status">' + feedback + '</div>' : ''}
+      <div id="projectRows" aria-live="polite"></div>
+      <p class="muted">${trash ? 'Restore a project to return it to the shared list.' : 'Everyone on the team sees the same projects. Changes save automatically.'}</p>
+    </div>` +
+      (!trash && old.length
+        ? '<details class="oldPlans"><summary>Bring previous work into the team</summary><p>Found ' +
           old.length +
           ' projects saved by the old version of this browser. They will be visible to everyone on this team.</p>' +
           old
@@ -605,9 +619,98 @@ async function projects(refresh = false, warning = '') {
           btn('migrateAll', 'Upload', 'Share all previous projects', 'wide') +
           '</details>'
         : '') +
-      (!plans.length ? btn('sample', 'Warehouse', 'Create shared sample', 'wide') : ''),
+      (!trash && !activePlans().length ? btn('sample', 'Warehouse', 'Create shared sample', 'wide') : ''),
   )
+  const banner = modal.querySelector('.projectNotice')
+  if (banner && noticeRecord) {
+    banner.dataset.record = noticeRecord.id
+    banner.dataset.revision = noticeRecord.revision
+  }
   projectRows()
+}
+function emptyWorkspace() {
+  activeScan?.abort()
+  loadGeneration++
+  revision = 0
+  p = null
+  history = []
+  future = []
+  reset()
+  rememberPlan()
+  document.querySelector('main').hidden = true
+  map.innerHTML = side.innerHTML = $('paper').innerHTML = ''
+  $('top').innerHTML =
+    `<button class="brand" data-act="projects">${avantorLogo}<span>SignalPlan</span></button>
+    <div class="actions">${btn('team', 'Network', 'Team') + btn('projects', 'Folder', 'Projects', 'primary')}</div>`
+  $('emptyWorkspace').hidden = false
+}
+function projectForAction(id, version) {
+  return plans.find((r) => r.id === id && r.revision === Number(version))
+}
+function promptProject(action, id, version) {
+  const record = projectForAction(id, version)
+  if (!record || record.trashed) return projects(true, 'The project changed. Choose it again.')
+  if (action === 'trash') {
+    dialog('Delete project?', confirmTrash(record))
+    modal.querySelector('[data-act="projects"]').focus()
+  } else {
+    dialog('Rename project', nameForm(record.name, { rename: true }))
+    prepareName(id, (name) => manageProject('rename', id, version, name))
+  }
+}
+async function manageProject(kind, id, version, name) {
+  if (managing || switching || !(await flushed())) return
+  if (!navigator.onLine) return projects(false, 'Reconnect to make changes to the shared list.', showTrash)
+  const record = projectForAction(id, version)
+  if (!record) return projects(true, 'The project changed. Choose it again.', showTrash)
+  if (kind === 'rename' && record.name === name) return projects()
+  managing = true
+  busy(
+    kind === 'restore' ? 'Restoring project' : kind === 'trash' ? 'Moving to Trash' : 'Saving project name',
+  )
+  try {
+    const nextRevision = await updateListing(record, kind, name)
+    if (!account) return
+    plans = await sharedList()
+    let feedback
+    if (kind === 'trash') {
+      if (id === p?.key) {
+        emptyWorkspace()
+        const next = activePlans()[0]
+        if (next) await openShared(next.id, true)
+      }
+      feedback = `<span>Moved <b>${esc(record.name)}</b> to Trash.</span>${btn('restore:' + id + ':' + nextRevision, 'Undo2', 'Undo', 'link')}`
+    } else if (kind === 'restore') {
+      if (!p) await openShared(id, true)
+      feedback = `<span>Restored <b>${esc(record.name)}</b> to Projects.</span>`
+    } else {
+      if (p?.key === id) {
+        if (revision === record.revision) {
+          for (const snapshot of [p, ...history, ...future]) snapshot.name = name
+          revision = nextRevision
+          updateStatus('Shared · Saved')
+        } else await openShared(id, true)
+      }
+      feedback = `<span>Renamed the project to <b>${esc(name)}</b>.</span>`
+    }
+    await projects(false, feedback, false, { id, revision: nextRevision })
+  } catch (e) {
+    if (account) await projects(true, esc(e.message), showTrash)
+  } finally {
+    managing = false
+    handleRemoteTrash()
+  }
+}
+function handleRemoteTrash() {
+  if (!p || managing || switching || writing || pendingWrite) return
+  const deleted = plans.find((r) => r.id === p.key)
+  if (!deleted?.trashed) return
+  const name = deleted.name
+  const keepImport =
+    modal.open && (incoming || $('design')?.dataset.importing === 'true' || modal.querySelector('.dropzone'))
+  emptyWorkspace()
+  if (keepImport) notify('A teammate moved the previous project to Trash.')
+  else projects(false, `<span>A teammate moved <b>${esc(name)}</b> to Trash.</span>`, true, deleted)
 }
 async function migrate(id) {
   if (!(await flushed())) return
@@ -628,78 +731,126 @@ function importing() {
     '<button class="dropzone" data-act="choose">' +
       icon('ImagePlus', 32) +
       '<strong>Choose a file or drop it here</strong><span>PDF, PNG, JPG, WebP or SignalPlan JSON</span></button>' +
-      note(
-        'A new project will be shared with all signed-in teammates. PDF dimension checks run on this device.',
-      ) +
+      note('Choose a file, then name your project before sharing it with the team.') +
       (paired()
         ? menu(
             'importAI',
             'Sparkles',
             'Import with AI',
-            'Set preferences first, then analyze the selected floor with Astra',
+            'Set preferences, choose a file and name your project before analysis',
           )
         : menu('ai', 'Sparkles', 'Team AI connection', 'Check availability and use GPT-6.3 Astra')) +
       btn('projects', 'Folder', 'Back to projects', 'wide'),
   )
 }
-async function intake(f) {
-  if (!f || !account || !p || switching || !(await flushed())) return
-  requestedAnalysis = importingDesign
-  importingDesign = null
-  if (f.size > 90 * 1024 * 1024) throw Error('Choose a file under 90 MB.')
-  busy('Reading floor plan')
-  file = f
-  if (/\.json$/i.test(f.name)) {
-    if (requestedAnalysis)
-      throw Error('Choose a PDF or image for analysis. Open editable projects with Import plan.')
-    const copy = validate(JSON.parse(await f.text()))
-    copy.key = crypto.randomUUID()
-    return openPlan(copy, true)
+
+function prepareName(exclude, submit) {
+  const input = $('projectName'),
+    hint = $('nameHint'),
+    original = hint.textContent
+  function validateName() {
+    const name = input.value.trim()
+    const exists = !!name && nameInUse(plans, name, exclude)
+    input.setCustomValidity(name ? '' : 'Enter a project name.')
+    hint.textContent = exists
+      ? 'A shared project already has this name. The two projects will stay separate.'
+      : original
+    hint.classList.toggle('duplicate', exists)
   }
-  if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
-    pdf = await openPdf(f)
-    if (pdf.numPages > 1)
-      return dialog(
-        'Choose a drawing',
-        esc(f.name) +
-          num('page', 'PDF page', 1, 'of ' + pdf.numPages, 1, pdf.numPages, 1) +
-          btn('sheet', 'FileImage', 'Open sheet', 'wide primary'),
-      )
-  } else if (!/\.(png|jpe?g|webp)$/i.test(f.name))
-    throw Error('Choose a PDF, JPG, PNG, WebP or SignalPlan project file.')
-  await sheet(1)
+  input.addEventListener('input', validateName)
+  $('projectForm').addEventListener('submit', (e) => {
+    e.preventDefault()
+    validateName()
+    if (input.reportValidity()) submit(input.value.trim()).catch(fail)
+  })
+  validateName()
+  input.focus()
+  input.select()
 }
-async function sheet(n) {
-  if (!n) return
-  busy('Scanning the drawing')
-  const doc = pdf
-  pdf = null
+function releaseImport() {
+  const job = incoming
+  incoming = null
+  if (!job?.scanning) job?.doc?.loadingTask.destroy().catch(() => {})
+}
+async function intake(f) {
+  if (!f || !account || switching || managing || activeScan || !(await flushed())) return
+  releaseImport()
+  const job = { file: f, analysis: importingDesign }
+  importingDesign = null
+  incoming = job
   try {
-    const result = await mapFile(file, doc, n)
-    const pref = savedPreferences(limits)
-    const analysis = requestedAnalysis
-    if (analysis) analysis.apply(result)
-    else if (pref) applyDesign(result, pref, '')
-    requestedAnalysis = null
-    openPlan(result, true)
-    if (analysis) return analyzePlan(true)
-    if (result.references?.length)
-      notify(
-        result.ppm
-          ? 'Matched PDF dimensions. Check the proposed layout.'
-          : 'Found printed dimensions. Review the highlighted measurements.',
-      )
-    else if (!result.scaleHint?.ratio && !result.dimensionLabels?.length) await analyzePlan(false)
-  } finally {
-    await doc?.loadingTask.destroy()
+    if (f.size > 90 * 1024 * 1024) throw Error('Choose a file under 90 MB.')
+    busy('Reading floor plan')
+    if (/\.json$/i.test(f.name)) {
+      if (job.analysis)
+        throw Error('Choose a PDF or image for analysis. Open editable projects with Import plan.')
+      job.copy = validate(JSON.parse(await f.text()))
+      job.copy.key = crypto.randomUUID()
+    } else if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+      job.doc = await openPdf(f)
+    } else if (!/\.(png|jpe?g|webp)$/i.test(f.name))
+      throw Error('Choose a PDF, JPG, PNG, WebP or SignalPlan project file.')
+    if (incoming !== job || !modal.open || !account) {
+      await job.doc?.loadingTask.destroy()
+      return
+    }
+    const pages = job.doc?.numPages || 1
+    const suggest = (page) => suggestedName(plans, f.name, job.copy?.name, page, pages)
+    let suggestion = suggest(1)
+    dialog('Name your project', nameForm(suggestion, { file: f.name, pages, ai: !!job.analysis }))
+    const input = $('projectName')
+    $('page')?.addEventListener('input', (e) => {
+      const page = e.target.valueAsNumber
+      if (input.value !== suggestion || !Number.isInteger(page) || page < 1 || page > pages) return
+      input.value = suggestion = suggest(page)
+      input.dispatchEvent(new Event('input'))
+    })
+    prepareName(null, (name) => createImport(job, name, pages > 1 ? checkInput('page') : 1))
+  } catch (e) {
+    if (incoming !== job) return
+    releaseImport()
+    throw e
   }
+}
+async function createImport(job, name, page) {
+  if (!page || !account || incoming !== job || job.scanning) return
+  job.scanning = true
+  const { file, doc, copy, analysis } = job
+  busy(copy ? 'Opening shared project' : 'Scanning the drawing')
+  let result
+  try {
+    result = copy || (await mapFile(file, doc, page))
+    if (!account || incoming !== job || !modal.open) return
+    if (!copy) {
+      const pref = savedPreferences(limits)
+      if (analysis) analysis.apply(result)
+      else if (pref) applyDesign(result, pref, '')
+    }
+    result.name = name
+  } catch (e) {
+    if (incoming !== job) return
+    throw e
+  } finally {
+    if (incoming === job) incoming = null
+    doc?.loadingTask.destroy().catch(() => {})
+  }
+  openPlan(result, true)
+  if (copy) return
+  if (analysis) return analyzePlan(true)
+  if (result.references?.length)
+    notify(
+      result.ppm
+        ? 'Matched PDF dimensions. Check the proposed layout.'
+        : 'Found printed dimensions. Review the highlighted measurements.',
+    )
+  else if (!result.scaleHint?.ratio && !result.dimensionLabels?.length) await analyzePlan(false)
 }
 let activeScan
 function aiDialog(message = '') {
-  dialog('Analyze with OpenAI', connectionPanel(p, message))
+  dialog('Analyze with OpenAI', connectionPanel(p || emptyDesign, message))
 }
 function showDesign(importing = false) {
-  dialog(importing ? 'Import with AI' : 'Design & AI', designForm(p, importing))
+  dialog(importing ? 'Import with AI' : 'Design & AI', designForm(p || emptyDesign, importing))
   designChanged()
 }
 async function teamPanel() {
@@ -833,7 +984,7 @@ function help() {
 async function action(cmd) {
   const [id, arg, n] = cmd.split(':'),
     sel = s.selection,
-    entry = sel && p[sel.kind][sel.index]
+    entry = sel && p?.[sel.kind]?.[sel.index]
   switch (id) {
     case 'close':
     case 'cancelScan':
@@ -855,7 +1006,7 @@ async function action(cmd) {
     case 'saveDesign':
     case 'chooseAI':
     case 'analyzeDesign': {
-      const design = readDesign(p)
+      const design = readDesign(p || emptyDesign)
       if (!design) return
       if (id === 'chooseAI') {
         importingDesign = design
@@ -917,11 +1068,16 @@ async function action(cmd) {
     case 'confirmReload':
       return dialog(
         'Discard your unsaved changes?',
-        note('This reloads the newest version saved by the team.', 'warn') +
-          btn('doReload', '', 'Reload team version', 'wide danger') +
+        note('This discards the edits in this tab and returns to the team’s last saved version.', 'warn') +
+          btn('doReload', '', 'Discard edits', 'wide danger') +
           btn('close', '', 'Cancel', 'wide'),
       )
     case 'doReload': {
+      if (plans.find((r) => r.id === p?.key)?.trashed) {
+        pendingWrite = null
+        failure = null
+        return handleRemoteTrash()
+      }
       const data = await sharedRead(p.key)
       pendingWrite = null
       failure = null
@@ -997,33 +1153,26 @@ async function action(cmd) {
     case 'projects':
       return projects()
     case 'refresh':
-      return projects(true)
+      return projects(true, '', showTrash)
+    case 'trashList':
+      return projects(false, '', true)
+    case 'rename':
+    case 'trash':
+      return promptProject(id, arg, n)
+    case 'moveToTrash':
+      return manageProject('trash', arg, n)
+    case 'restore':
+      return manageProject('restore', arg, n)
     case 'import':
       return importing()
     case 'choose':
       $('file').click()
       return
-    case 'sheet':
-      return sheet(checkInput('page'))
     case 'open':
       return openShared(arg)
     case 'sample':
       if (await flushed()) return openPlan(sample(), true)
       return
-    case 'rename':
-      return dialog(
-        'Rename plan',
-        `<label class="field">Plan name<input type="text" id="rename" maxlength="110" required value="${esc(p.name)}"></label>` +
-          btn('saveName', 'Check', 'Save name', 'primary wide'),
-      )
-    case 'saveName': {
-      const name = $('rename').value.trim()
-      if (!name) return
-      modal.close()
-      return change(() => {
-        p.name = name
-      })
-    }
     case 'export':
       return dialog(
         'Export plan',
@@ -1222,8 +1371,7 @@ $('file').addEventListener('cancel', () => {
 modal.addEventListener('close', () => {
   importingDesign = null
   if (!modal.open && activeScan) activeScan.abort()
-  pdf?.loadingTask.destroy()
-  pdf = null
+  if (!modal.open) releaseImport()
 })
 $('file').addEventListener('change', (e) => {
   const f = e.target.files[0]
@@ -1428,12 +1576,15 @@ function welcome(warning = '') {
   $('top').innerHTML =
     avantorLogo + '<span class="loading" role="status">SignalPlan · Opening projects…</span>'
   $('top').hidden = true
+  $('emptyWorkspace').hidden = true
   document.querySelector('main').inert = true
   document.querySelector('main').hidden = true
   modal.close()
   showSignIn(warning)
 }
 function endSession(warning = '') {
+  loadGeneration++
+  releaseImport()
   unsubscribeList?.()
   stopHosted?.()
   stopAccess?.()
@@ -1470,20 +1621,29 @@ async function init(warning, user) {
     document.querySelector('main').hidden = false
     observeHost()
     stopHosted = watch('hosted', setHosted)
-    if (plans.length) {
-      const rec = plans.find((r) => r.id === requested) || plans[0]
+    const current = activePlans()
+    const deletedLink = plans.some((r) => r.id === requested && r.trashed)
+    if (current.length) {
+      const rec = current.find((r) => r.id === requested) || current[0]
       await openShared(rec.id, true)
-    } else {
-      openPlan(sample(), false, 0)
-      await projects()
-    }
-    if (old.length) await projects()
+    } else emptyWorkspace()
+    if (deletedLink) await projects(false, 'This project is in Trash. Restore it to open it.', true)
+    else if (!current.length || old.length) await projects()
     unsubscribeList = watchList(
       (items) => {
         plans = items
         projectRows()
+        handleRemoteTrash()
         const r = items.find((item) => item.id === p?.key)
-        if (r && r.revision > revision && !writing && !pendingWrite && !switching) {
+        if (
+          r &&
+          !r.trashed &&
+          r.revision > revision &&
+          !writing &&
+          !pendingWrite &&
+          !switching &&
+          !managing
+        ) {
           if (modal.open || s.pending.length || drag || s.selection || s.tool !== 'select') {
             updateStatus('New team version')
             return
@@ -1494,6 +1654,7 @@ async function init(warning, user) {
               if (
                 key === p?.key &&
                 !switching &&
+                !managing &&
                 !writing &&
                 !pendingWrite &&
                 !modal.open &&
