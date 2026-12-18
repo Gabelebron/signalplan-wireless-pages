@@ -1,0 +1,148 @@
+import { bounds, percent, channelLimit } from './engine.mjs'
+import { ft, inFeet } from './units.mjs'
+import { scaleEvidence } from './dimensions.mjs'
+import { svgContents } from './map.mjs'
+import { btn, esc, icon, note, row, sizeText, reviewNotes } from './ui.mjs'
+
+export function previewDrawing(preview) {
+  const { floor, view, marking } = preview
+  const b = bounds([...floor.outline, ...floor.aps, ...floor.rooms])
+  const unit = Math.max(b.w, b.h) / (floor.aps.length > 35 ? 680 : 445)
+  const pad = 27 * unit
+  const box = [b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2].join(' ')
+  const state = { ...preview, tool: 'preview', pending: [], showPins: true, layer: 'all', opacity: 1 }
+  // The workspace SVG remains mounted while this review dialog is open.
+  const svg = svgContents(floor, state, unit, true)
+    .replaceAll('id="', 'id="proposal-')
+    .replaceAll('url(#', 'url(#proposal-')
+  return `<svg id="proposalMap" role="img" aria-label="Proposed ${view} map with ${floor.aps.length} access points" viewBox="${box}" class="${marking ? 'locating' : ''}">${svg}</svg>`
+}
+
+export function layoutReview(original, preview, before) {
+  const { floor: p, stats, wires, issues, unwired, view, marking, error } = preview
+  const c = p.cfg,
+    n = p.aps.length,
+    fixed = p.aps.filter((a) => a.locked).length
+  const hasRooms = p.rooms.length > 0
+  const over = wires.filter((w) => w?.status === 'over').length
+  const crossing = wires.filter((w) => w?.crossing).length
+  const lengths = wires.map((w) => w?.total).filter(Number.isFinite)
+  const estimate = !original.ppm ? scaleEvidence(original) : null
+  const warnScale = estimate?.blocked || /NTS estimate/i.test(p.source)
+  const signal = percent(stats.primary, stats.n)
+  const tabs = [
+    ['coverage', 'Radio', 'Coverage'],
+    ['cabling', 'Cable', 'Cabling'],
+    ['drawing', 'Layers', 'Drawing'],
+  ]
+    .map(([value, ico, label]) =>
+      btn('previewView:' + value, ico, label, '', 'aria-pressed="' + (view === value) + '"'),
+    )
+    .join('')
+  const message = marking
+    ? 'Click the ' + marking + ' location on the floor. APs and runs will update.'
+    : view === 'drawing'
+      ? 'Review the floor boundary, walls and rack rows.'
+      : view === 'cabling'
+        ? hasRooms
+          ? 'Dashed lines are estimated routes. Select an AP after applying to trace its route.'
+          : 'Mark an MDF to calculate cable runs.'
+        : 'Estimated 5 GHz signal at ' + c.target + ' dBm · Red areas are below target.'
+  const details =
+    (before ? row('Current coverage', percent(before.primary, before.n)) : '') +
+    row('Two APs at target', percent(stats.secondary, stats.n)) +
+    (stats.focusTotal
+      ? row(
+          'Priority areas · ' + (c.redundancy === 'dual' ? '2+ APs' : '1+ AP'),
+          percent(stats.focusCount, stats.focusTotal),
+        )
+      : '') +
+    row('Gap samples', stats.gaps + ' / ' + stats.n) +
+    row('Mounting height', ft(c.height)) +
+    row('Pinned APs', fixed) +
+    (hasRooms
+      ? row(
+          'Total with patch cords',
+          Math.ceil(inFeet(lengths.reduce((sum, length) => sum + length, 0))).toLocaleString('en-US') + ' ft',
+        ) +
+        row('Channel limit', ft(channelLimit(c))) +
+        row('Routes crossing walls or racks', crossing)
+      : '')
+  const warning =
+    (over ? note(over + ' pinned runs exceed a cable limit.', 'warn') : '') +
+    (issues.some((i) => i.length)
+      ? note('Review flagged mounts after applying. Pinned locations were preserved.', 'warn')
+      : '') +
+    (unwired && stats.gaps
+      ? note('Cable reach excluded some locations. An IDF may help cover gaps.', 'warn')
+      : '') +
+    (c.redundancy === 'dual' && stats.secondary < stats.n
+      ? note('Some locations lack a second AP at target.', 'warn')
+      : '') +
+    (c.priority === 'zones' && !p.zones?.length
+      ? note('No priority area is marked. Add one in Drawing to focus placement.')
+      : '') +
+    (before && stats.primary / stats.n < before.primary / before.n
+      ? note('Estimated coverage is lower than the current layout.', 'warn')
+      : '')
+  return `<div class="layoutReview">
+    <div class="previewStage">
+      <div class="previewTabs">${tabs}</div>
+      ${previewDrawing(preview)}
+      <div class="previewCaption" role="status">${icon(marking ? 'MousePointer2' : 'Info', 15)}${esc(error || message)}</div>
+    </div>
+    <div class="previewSide">
+      <div class="previewInfo">
+        <div class="previewModel">Aruba ${esc(c.model)} · ${esc(p.name)}</div>
+        <div class="previewMetrics"><div><strong>${n}</strong>Proposed APs</div><div><strong>${signal}</strong>Est. coverage</div></div>
+        <div class="roomCheck">
+        ${
+          hasRooms
+            ? row(
+                'Estimated runs',
+                wires.filter(Boolean).length +
+                  ' from ' +
+                  p.rooms.length +
+                  ' room' +
+                  (p.rooms.length === 1 ? '' : 's'),
+              ) +
+              row('Longest channel', ft(Math.max(...lengths))) +
+              (over
+                ? ''
+                : '<p class="cableOk">' + icon('CircleCheck', 15) + ' Within both length limits</p>') +
+              '<p>' +
+              (crossing
+                ? crossing + (crossing === 1 ? ' route crosses' : ' routes cross') + ' walls or racks. '
+                : '') +
+              'Check the actual pathways on site.</p>'
+            : '<b>Where is your MDF?</b><p>Mark it to see cable lengths and update AP locations, or add it later in Cabling.</p>'
+        }
+        ${
+          marking
+            ? btn('previewRoomStop', 'X', 'Stop placing ' + marking, 'wide')
+            : hasRooms
+              ? btn('previewRoom:IDF', 'Network', 'Add IDF', 'wide')
+              : btn('previewRoom:MDF', 'Server', 'Place MDF on map', 'wide')
+        }
+        ${preview.extraRooms.length ? btn('undoPreviewRoom', 'Undo2', 'Undo last room', 'link') : ''}
+        </div>
+        <div class="previewScale">
+        ${row('Floor estimate', sizeText(p))}
+        ${row('Walls / rack rows', p.walls.length + ' / ' + p.racks.length)}
+        <p>${esc(p.source)}${estimate ? ' · ' + (100 * estimate.spread).toFixed(1) + '% spread' : ''}</p>
+        ${estimate?.supplemental ? '<p>Used the consistent PDF spans. Kept ' + estimate.supplemental + ' other readings for review.</p>' : ''}
+        ${warnScale ? '<p class="scaleCaution">The sheet has a scale warning. Verify a long distance on site before installation.</p>' : ''}
+        <div class="previewLinks">${btn('reviewScale', 'Ruler', 'Check scale', 'link')}${original.suggestions ? btn('reviewFeatures', 'Layers', 'Review features', 'link') : ''}</div>
+        </div>
+        ${warning}
+        <details class="previewDetails"><summary>Planning details</summary>${details}</details>
+        ${reviewNotes(p, false)}
+      </div>
+      <div class="previewActions">
+        ${original.aps.length ? '<p>Replaces unpinned APs and their routes. You can undo this.</p>' : ''}
+        ${warnScale ? '<p class="mobileScale">Estimated scale · Verify a long distance on site.</p>' : ''}
+        <div class="split">${btn('close', '', 'Cancel')}${btn('apply', 'Check', estimate ? 'Apply estimate' : 'Apply layout', 'primary', marking ? 'disabled' : '')}</div>
+      </div>
+    </div>
+  </div>`
+}

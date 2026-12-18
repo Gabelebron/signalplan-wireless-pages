@@ -201,8 +201,8 @@ export function readDimensions(raster, labels, origin) {
   )
 }
 
-// Use the longest consistent group. A conflict, even with the sheet ratio,
-// prevents automatic calibration. Never auto-apply a vision or OCR answer.
+// Keep import calibration strict. A planning preview may separately use a
+// consistent set of long, native dimensions, subject to explicit approval.
 export function scaleEvidence(p) {
   const refs = (p.references || []).map((r) => ({
     ...r,
@@ -211,15 +211,30 @@ export function scaleEvidence(p) {
   }))
   if (!refs.length) return null
   const tolerance = 0.025
+  const pdf = refs.filter((r) => r.origin === 'PDF')
+  const spreadOf = (arr) => Math.max(...arr.map((r) => r.ppm)) / Math.min(...arr.map((r) => r.ppm)) - 1
+  const ratioOf = (arr) =>
+    arr.reduce((v, r) => v + r.span, 0) / arr.reduce((v, r) => v + parseLength(r.label), 0)
+  const ratioConflict = (value) => !!(p.scaleHint?.ratio && Math.abs(p.scaleHint.ppm / value - 1) > 0.04)
+  const horizontal = (r) => Math.abs(r.b.x - r.a.x) > Math.abs(r.b.y - r.a.y)
+  // Supplemental vision readings must not outvote a consistent two-axis PDF.
+  // A disagreement within the PDF itself still needs manual review.
+  const strongPDF =
+    pdf.length >= 3 &&
+    pdf.every((r) => r.span >= 90) &&
+    pdf.some(horizontal) &&
+    pdf.some((r) => !horizontal(r)) &&
+    spreadOf(pdf) <= tolerance &&
+    !ratioConflict(ratioOf(pdf))
   let group = []
   for (const base of refs) {
     const matches = refs.filter((r) => r.ppm >= base.ppm && r.ppm <= base.ppm * (1 + tolerance))
     if (matches.length > group.length) group = matches
   }
-  const ppm = group.reduce((v, r) => v + r.span, 0) / group.reduce((v, r) => v + parseLength(r.label), 0)
-  const spread = Math.max(...group.map((r) => r.ppm)) / Math.min(...group.map((r) => r.ppm)) - 1
-  const conflict =
-    group.length !== refs.length || !!(p.scaleHint?.ratio && Math.abs(p.scaleHint.ppm / ppm - 1) > 0.04)
+  if (strongPDF) group = pdf
+  const ppm = ratioOf(group)
+  const spread = spreadOf(group)
+  const conflict = (!strongPDF && group.length !== refs.length) || ratioConflict(ppm)
   const blocked =
     !!(p.scaleHint?.warning && /variable|multiple|unscaled view/i.test(p.scaleHint.warning)) ||
     !!p.variableScale
@@ -237,7 +252,31 @@ export function scaleEvidence(p) {
     independent &&
     !conflict &&
     !blocked &&
+    group.length === refs.length &&
     group.every((r) => r.origin === 'PDF' && r.span >= 90) &&
     Math.max(p.w, p.h) / ppm < 10000
-  return { refs, group, ppm, spread, conflict, blocked, auto }
+  const canPreview =
+    !conflict &&
+    independent &&
+    Math.max(p.w, p.h) / ppm < 10000 &&
+    group.every((r) => r.span >= 90) &&
+    (!blocked || (strongPDF && p.planPanel === true))
+  const source =
+    [...new Set(group.map((r) => r.origin))].join(' + ') +
+    ' · ' +
+    group.length +
+    (group.length === 1 ? ' dimension' : ' dimensions') +
+    (blocked ? ' · NTS estimate' : ' · estimate')
+  return {
+    refs,
+    group,
+    ppm,
+    spread,
+    conflict,
+    blocked,
+    auto,
+    canPreview,
+    source,
+    supplemental: strongPDF ? refs.length - pdf.length : 0,
+  }
 }

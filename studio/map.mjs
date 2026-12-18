@@ -192,11 +192,12 @@ export function svgContents(p, state, unit, paper = false) {
       .map((r, i) => {
         if (state.refIndex != null && i !== state.refIndex) return ''
         const center = { x: (r.a.x + r.b.x) / 2, y: (r.a.y + r.b.y) / 2 }
-        const color = evidence.group.includes(r) ? '#1d56d9' : '#b7500a'
+        if (state.refIndex == null && evidence.supplemental && !evidence.group.includes(r)) return ''
+        const color = evidence.group.includes(r) ? '#00756e' : '#b7500a'
         const vertical = Math.abs(r.b.y - r.a.y) > Math.abs(r.b.x - r.a.x)
         return `<g pointer-events="none"><path d="${line(r.a, r.b)}" stroke="white" stroke-width="${5 * unit}"/><path d="${line(r.a, r.b)}" stroke="${color}" stroke-width="${2 * unit}"/>
       ${[r.a, r.b].map((q) => `<circle cx="${q.x}" cy="${q.y}" r="${4 * unit}" fill="white" stroke="${color}" stroke-width="${2 * unit}"/>`).join('')}
-      <g transform="translate(${center.x + (vertical ? 15 * unit : 0)} ${center.y + (vertical ? 0 : 16 * unit)}) scale(${unit})"><circle r="10" stroke="white" stroke-width="1.5" fill="${color}"/><text text-anchor="middle" y="3.7" font-size="11" font-weight="700" fill="white">${i + 1}</text></g></g>`
+      <g transform="translate(${center.x + (vertical ? 15 * unit : 0)} ${center.y + (vertical ? 0 : 16 * unit)}) scale(${unit})"><rect x="-15" y="-9" width="30" height="18" rx="4" stroke="white" stroke-width="1.5" fill="${color}"/><text text-anchor="middle" y="3.4" font-size="10" font-weight="700" fill="white">D${i + 1}</text></g></g>`
       })
       .join('')
   }

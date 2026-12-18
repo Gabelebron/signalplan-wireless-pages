@@ -22,13 +22,14 @@ Distances, settings, CSV schedules and printed reports use feet. Areas use squar
 
 ## First floor
 
-1. Use **Import plan** or drop a PDF, PNG, JPG or WebP into the window. Select a sheet if needed and confirm the project name before sharing. Use **Import with AI** to edit preferences before selecting a file.
-2. Check the suggested boundary. The importer looks for explicit length labels and matching dimension lines in the rendered plan. It can isolate a captioned floor plan from elevations across a clear divider. Click a numbered dimension to inspect its endpoints. When a printed scale is available, check the original print size before accepting it.
-3. If scale is missing, enter the width of the outlined area or click two points along a known dimension. For a rectangular room with a printed area, choose square feet or square metres, click opposite corners, and enter its area. Without two points, an area applies to the entire outlined polygon. Cross-check a second long dimension.
-4. Review orange suggestions. Click one to reject or restore it. The detector looks for long orthogonal strokes and repeated parallel rack outlines. It can miss oblique, broken, shaded or irregular structures and mistake text or title blocks for walls. Material and contents must be checked manually. Add missing segments and racks from the toolbar. Excluded regions can optionally retain signal samples.
-5. Mark an MDF and any IDFs. Set rise and drop, service loops and patch lengths under **Cabling**. The assumed routes are orthogonal. Select any AP to assign a room or trace the bends in its actual tray path, from room to AP. Review all crossings.
-6. Choose the Aruba model and set client power, AP height, target, loss reserve, spacing and clearances. Enter net antenna gain for AP-634. Use **Auto-place APs** to review a proposal. Applying it replaces unpinned APs and their routes. Hand-placed and dragged APs are pinned. Click the pin control to release them.
-7. Click a clear point in Coverage to inspect its strongest signals. Review gap samples, second-AP reach, placement warnings and long runs. Export the cable schedule, print a report or save the editable JSON.
+1. Choose **Import plan → Import with AI**. Set the Aruba model, mounting height and device preferences. Add any site instructions, then choose a file. Check the PDF sheet if there are several. Enter the project name and choose **Create & analyze**. The project is shared when created.
+2. Review the preview map. OpenAI identifies the floor, measurements, walls, racks and priority areas. SignalPlan calculates candidate APs. Blue circles identify APs on the coverage map. D1, D2 and similar tags on the scale screen identify dimensions.
+3. If the app asks for scale, select a printed length and check its endpoints. Or click the two ends of a known length on the plan and enter the distance in feet. For a plan with a scale warning, check the estimated size and verify a long span on site.
+4. Select **Place MDF on map**, then click in the main equipment room. APs and cable lengths recalculate. Mark other rooms with **Add IDF**. Check the proposed runs, wall and rack crossings, and longest channel. Use **Drawing** to inspect the boundary and obstacles.
+5. Choose **Apply estimate** or **Apply layout** and wait for **Shared · Saved**. **Coverage** shows predicted signal and gaps. **Cabling** lists runs in feet. Select a run to trace the actual route. Verify rise, slack and patch allowances.
+6. To replan, use **Auto-place APs**. This runs locally without a new OpenAI request. **Add one AP manually** waits for a map click. Dragging or manually adding an AP pins it. Applying a new layout replaces unpinned APs and their routes. Use Undo to reverse the change.
+
+For a standard import, choose the file directly or drop it on the workspace. After import, use **Auto-place APs** for a local preview or **Design & AI → Analyze this plan** for AI-assisted interpretation. **Quick guide** in the toolbar explains the steps at any time.
 
 ## Design and AI
 
@@ -40,7 +41,7 @@ Previewing a layout uses a local calculation. Aisle or zone priority changes the
 
 ## Reading dimensions and features
 
-The local reader works with PDF text and pixels. It looks for labeled horizontal and vertical spans with extension marks at both ends. Longer spans take precedence over small rack details. Automatic scaling requires independent PDF spans with at most 2.5% spread, no conflicting readings and no warning about the sheet scale. OCR, AI, single references and drawings marked NTS require review. The percentage compares the readings to each other. It does not guarantee accuracy. Use a verified field distance when in doubt. Older projects retain their image. Import the source PDF as a new shared project to use its text layer.
+The local reader works with PDF text and pixels. It looks for labeled horizontal and vertical spans with extension marks at both ends. Longer spans take precedence over small rack details. Automatic scaling requires independent PDF spans with at most 2.5% spread, no conflicting readings and no warning about the sheet scale. OCR, AI, single references and drawings marked NTS require review. A preview can use a provisional scale without changing the shared floor. On an isolated plan with a scale warning, this requires at least three consistent native PDF spans of 90 pixels or more covering both axes. Supplemental AI and OCR readings remain available for inspection. Conflicting native PDF readings or an inconsistent printed ratio require a manual choice. The percentage compares the readings to each other. It does not guarantee accuracy. Use a verified field distance when in doubt. Older projects retain their image. Import the source PDF as a new shared project to use its text layer.
 
 Images and scanned sheets without usable labels can run local OCR. This downloads the bundled recognition engine on demand. No API key is required. Local detection checks colored rack rails and estimated exterior walls. Materials, losses, mounting heights and equipment room locations require review.
 

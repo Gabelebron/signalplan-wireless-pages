@@ -13,6 +13,7 @@ import {
 } from './preferences.mjs'
 import { limits } from './imports.mjs'
 import { paired } from './analysis.mjs'
+import { readyForPreview } from './planning.mjs'
 import { admin, hosted } from './team.mjs'
 import { hosting } from './relay.mjs'
 import { inFeet, fromFeet } from './units.mjs'
@@ -84,7 +85,7 @@ export function designForm(p, importing = false) {
   ${send ? `<p class="disclose">AI analysis sends the ${importing ? 'selected' : 'current'} floor image, these settings and instructions to OpenAI through the team service. Only send approved plans. API charges apply.</p>` : ''}
   <div class="designFoot">
     ${importing ? btn('close', '', 'Cancel') : btn('saveDesign', 'Check', 'Save design', send ? '' : 'primary')}
-    ${!importing && p.ppm ? btn('previewDesign', 'Radio', 'Save & preview APs', send ? '' : 'outline') : ''}
+    ${!importing && readyForPreview(p) ? btn('previewDesign', 'Radio', 'Save & preview APs', send ? '' : 'outline') : ''}
     ${send ? btn(importing ? 'chooseAI' : 'analyzeDesign', 'Sparkles', importing ? 'Choose file' : 'Analyze this plan', 'ai') : ''}
   </div></div>`
 }
@@ -178,7 +179,7 @@ export function readDesign(p) {
 export function connectionPanel(p, warning = '') {
   const status = warning ? note(esc(warning), 'warn') : ''
   const local = `<p>Pair once to make your computer the team’s AI host. Leave this tab and the helper open. Only signed-in teammates can request analysis.</p>
-    <ol><li><a href="./signalplan-ai.zip?v=6" download>Download the Windows helper</a> and extract the files.</li>
+    <ol><li><a href="./signalplan-ai.zip?v=10" download>Download the Windows helper</a> and extract the files.</li>
     <li>Run <b>Start SignalPlan AI.cmd</b> with Node.js 22 or later. Enter the key only in that window. You can save it encrypted for your Windows account.</li>
     <li>Enter its eight digits here. Allow the local connection if prompted.</li></ol>
     <label class="field">Pairing code<input id="pairCode" type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="00000000"></label>

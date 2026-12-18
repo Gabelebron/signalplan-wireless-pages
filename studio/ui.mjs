@@ -6,6 +6,7 @@ import { limits } from './imports.mjs'
 import { roomLabel, apLabel } from './map.mjs'
 import { ft, inFeet, squareFeet } from './units.mjs'
 import { scaleEvidence } from './dimensions.mjs'
+import { readyForPreview } from './planning.mjs'
 
 // A text selection released beyond a dialog can generate a click on its backdrop.
 // Only a gesture that starts and ends on the backdrop can dismiss a passive dialog.
@@ -89,14 +90,14 @@ export const toolDefs = [
   ['omit', 'SquareDashed', 'Exclude area (E)'],
   ['MDF', 'Server', 'Place MDF (M)'],
   ['IDF', 'Network', 'Place IDF (I)'],
-  ['aps', 'Wifi', 'Place access point (A)'],
+  ['aps', 'Wifi', 'Add one AP manually (A)'],
 ]
 export function top(p, state) {
   return `<button class="brand" data-act="projects" title="Open plans">${avantorLogo}<span>SignalPlan</span></button>
   <div class="crumb">${btn('projects', 'Folder', `<span><small>Projects</small>${esc(p.name)}</span>${icon('ChevronDown', 14)}`, 'ghost name', 'aria-label="Projects" aria-haspopup="dialog"')}
   ${p.demo ? '<span class="badge">Sample</span>' : ''}</div>
   <div class="actions"><button data-act="saveStatus" id="saved" class="link ${/Offline|failed|New team/.test(state.saved) ? 'error' : state.saved?.startsWith('Saving') ? 'saving' : ''}">${icon(/Offline|failed|New team/.test(state.saved) ? 'TriangleAlert' : 'CheckCheck', 16)}${esc(state.saved)}</button>
-  ${tiny('help', 'CircleHelp', 'How to plan a floor')}
+  ${btn('help', 'CircleHelp', '<span>Quick guide</span>', 'guideBtn', 'aria-label="Quick guide" title="How to plan a floor"')}
   ${teamMode ? btn('team', 'Network', '<span>Team</span>', 'outline', 'aria-label="Team"') : ''}
   ${btn('design', 'Sparkles', '<span>Design &amp; AI</span>', 'designLink', 'aria-label="Design &amp; AI" title="Design preferences and OpenAI"')}
   ${btn('import', 'Upload', '<span>Import plan</span>', 'outline', 'aria-label="Import plan"')}
@@ -131,9 +132,15 @@ export function bars(p, state) {
     legend:
       view === 'coverage' && state.stats
         ? `<button data-act="layer" class="legendKey" title="Toggle coverage and gaps">${layer === 'gaps' ? '<i class="dot over"></i>Gaps only · Show signal' : `<span>Signal <small>dBm</small></span><span class="spectrum">${p.cfg.target - 5}<i></i>${p.cfg.target + 14}</span>`}</button>`
-        : view === 'cabling'
-          ? '<span><i class="dot ok"></i>Within</span><span><i class="dot near"></i> &lt;16.4 ft left</span><span><i class="dot over"></i>Over limit</span>'
-          : `<span>${icon('Ruler', 15)}${sizeText(p)}</span>`,
+        : tool === 'scale' && p.references?.length
+          ? '<span class="dimLegend">D = dimension · select a length to zoom</span>'
+          : view === 'cabling' && (!p.aps.length || !p.rooms.length || !p.ppm)
+            ? '<span>Waiting for ' +
+              (!p.rooms.length ? 'an MDF or IDF' : !p.ppm ? 'scale approval' : 'AP placement') +
+              '</span>'
+            : view === 'cabling'
+              ? '<span><i class="dot ok"></i>Within</span><span><i class="dot near"></i> &lt;16.4 ft left</span><span><i class="dot over"></i>Over limit</span>'
+              : `<span>${icon('Ruler', 15)}${sizeText(p)}</span>`,
   }
   function toolButton(id, s, t) {
     const inner = id === 'MDF' || id === 'IDF' ? `<span class="mini">${id}</span>` : ''
@@ -148,7 +155,11 @@ export function bars(p, state) {
 }
 export function sizeText(p) {
   const b = bounds(p.outline)
-  return p.ppm ? `${inFeet(b.w / p.ppm, 1)} × ${inFeet(b.h / p.ppm, 1)} ft` : 'Scale needed'
+  return p.ppm
+    ? `${inFeet(b.w / p.ppm, 1)} × ${inFeet(b.h / p.ppm, 1)} ft`
+    : readyForPreview(p)
+      ? 'Scale estimate ready'
+      : 'Distance needed'
 }
 function modelMenu(c) {
   return `<label class="model">${icon('Wifi', 20)}
@@ -164,10 +175,45 @@ function gain(c) {
     : ''
 }
 function auto(p, s) {
-  if (!p.ppm) return primary('tool:scale', 'Set floor scale', 'Ruler')
+  if (!readyForPreview(p)) return primary('tool:scale', 'Confirm a distance', 'Ruler')
   if (p.cfg.model === 'AP-634' && p.cfg.gain == null)
     return primary('settings', 'Set antenna gain', 'SlidersHorizontal')
   return primary('auto', 'Auto-place APs', 'Sparkles')
+}
+function nextStep(p, s) {
+  const wired = s.view === 'cabling'
+  const ready = readyForPreview(p)
+  let title,
+    text,
+    action = ''
+  if (!ready) {
+    title = 'Confirm one distance'
+    text = p.references?.length
+      ? 'Choose a printed length and check its endpoints. That gives SignalPlan the distance needed for APs and cable runs.'
+      : 'Click both ends of a known distance on the map, enter the length in feet, then choose Use distance.'
+  } else if (p.cfg.model === 'AP-634' && p.cfg.gain == null) {
+    title = 'Enter antenna gain'
+    text = 'The AP-634 uses an external antenna. Enter its gain after cable loss in Planning settings.'
+  } else if (!p.aps.length) {
+    title = p.rooms.length ? 'Room marked. Preview your APs.' : 'Ready for AP placement'
+    text =
+      (p.ppm ? '' : 'An estimated scale is available. ') +
+      (wired
+        ? 'Choose Auto-place APs. ' +
+          (p.rooms.length
+            ? 'The preview checks runs from your marked room.'
+            : 'Place your MDF in the preview to see cable paths.')
+        : 'Choose Auto-place APs to preview coverage. Apply the layout to save it.')
+  } else if (!p.rooms.length && wired) {
+    title = 'Where is your MDF?'
+    text = 'Select Add MDF and click its location on the floor. The cable schedule will update for every AP.'
+    action = primary('tool:MDF', 'Add MDF', 'Server')
+  } else if (!p.ppm) {
+    title = 'Review your scale'
+    text = 'Check the estimated size to calculate coverage and cable runs for the APs already on the map.'
+    action = primary('tool:scale', 'Check scale', 'Ruler')
+  } else return ''
+  return `<div class="nextStep"><div>${icon('ArrowRight', 15)}${title}</div><p>${text}</p>${action}</div>`
 }
 function roomControls() {
   return `<div class="split">${btn('tool:MDF', 'Server', 'Add MDF')}${btn('tool:IDF', 'Network', 'Add IDF')}</div>`
@@ -186,9 +232,9 @@ export function cableSummary(p, s) {
         row('Longest channel', ft(longest)) +
         row('Equipment rooms', p.rooms.length)
 }
-export function reviewNotes(p) {
+export function reviewNotes(p, open = false) {
   return p.review?.length
-    ? `<details class="reviewNotes" open><summary>${icon('Sparkles', 15)} AI site checks · ${p.review.length}</summary><ul>${p.review.map((t) => '<li>' + esc(t) + '</li>').join('')}</ul></details>`
+    ? `<details class="reviewNotes" ${open ? 'open' : ''}><summary>${icon('Sparkles', 15)} AI site checks · ${p.review.length}</summary><ul>${p.review.map((t) => '<li>' + esc(t) + '</li>').join('')}</ul></details>`
     : ''
 }
 function overview(p, s) {
@@ -201,18 +247,19 @@ function overview(p, s) {
     <div><strong>${percent(t.primary, t.n)}</strong><small>Coverage</small></div></div>
     <div class="figures">${row('Access points', p.aps.length)}${row('2+ APs', percent(t.secondary, t.n))}
     ${btn('layer', '', `<span>Gap samples</span><b>${t.gaps}</b>`, 'gap' + (t.gaps ? ' hot' : ''), 'title="Toggle gaps only"')}</div></div>`
-    : note(
-        !p.ppm
-          ? 'Confirm a distance to estimate coverage.'
-          : p.aps.length
-            ? 'Check your antenna gain and coverage area.'
-            : 'Place an AP or run auto-placement.',
-      )
+    : p.aps.length && p.ppm
+      ? note('Check the antenna gain and coverage area.')
+      : row('Access points', p.aps.length)
   return (
     head('Plan overview', false, tiny('settings', 'SlidersHorizontal', 'Planning settings')) +
     content(
-      `<div class="sub">${icon('Scan', 15)}${sizeText(p)}<i></i>${p.ppm ? Math.round(squareFeet(area(p.outline) / p.ppm ** 2)).toLocaleString('en-US') + ' ft²' : 'Set scale'}</div>` +
+      nextStep(p, s) +
+        `<div class="sub">${icon('Scan', 15)}${sizeText(p)}<i></i>${p.ppm ? Math.round(squareFeet(area(p.outline) / p.ppm ** 2)).toLocaleString('en-US') + ' ft²' : readyForPreview(p) ? 'Preview APs' : 'Set scale'}</div>` +
         (p.notice ? note(esc(p.notice), 'warn') : '') +
+        (/NTS estimate/.test(p.source)
+          ? note('Estimated scale. Verify a long dimension on site before installation.', 'warn') +
+            tabButton('tool:scale', 'Check scale')
+          : '') +
         sect(
           'Signal coverage',
           summary +
@@ -225,7 +272,7 @@ function overview(p, s) {
             (c.redundancy === 'dual' ? row('Coverage goal', '2 APs at target') : '') +
             `<button class="detail" data-act="settings">${icon('Activity', 14)}5 GHz · ${c.target} dBm target${icon('ChevronRight', 14)}</button>` +
             (warning ? btn('issues', 'TriangleAlert', warning + ' mounts to review', 'warning wide') : ''),
-          tabButton('layer', s.layer === 'gaps' ? 'Show all' : 'View gaps'),
+          t ? tabButton('layer', s.layer === 'gaps' ? 'Show all' : 'View gaps') : '',
         ) +
         sect(
           'Access points',
@@ -252,7 +299,7 @@ function overview(p, s) {
     ) +
     foot(
       auto(p, s) +
-        `<button class="caption" data-act="help">${icon('Info', 13)}Planning estimate · Verify on site</button>`,
+        `<button class="caption" data-act="help">${icon('CircleHelp', 13)}Quick guide · How to plan a floor</button>`,
     )
   )
 }
@@ -261,13 +308,17 @@ function cabling(p, s) {
   return (
     head('Cable runs', false, tiny('wireFAQs', 'SlidersHorizontal', 'Cable assumptions')) +
     content(
-      sect(
-        'Copper limits',
-        row('Permanent link', '295.3 ft') +
-          row('Channel with cords', ft(channelLimit(p.cfg))) +
-          btn('design', 'SlidersHorizontal', 'Design preferences', 'wide') +
-          btn('wireFAQs', 'Settings2', 'Route allowances', 'wide'),
-      ) +
+      nextStep(p, s) +
+        (/NTS estimate/.test(p.source)
+          ? note('Cable lengths use an estimated scale. Check the drawing and actual pathways.', 'warn')
+          : '') +
+        sect(
+          'Copper limits',
+          row('Permanent link', '295.3 ft') +
+            row('Channel with cords', ft(channelLimit(p.cfg))) +
+            btn('design', 'SlidersHorizontal', 'Design preferences', 'wide') +
+            btn('wireFAQs', 'Settings2', 'Route allowances', 'wide'),
+        ) +
         sect(
           'Equipment rooms',
           roomControls() +
@@ -285,12 +336,10 @@ function cabling(p, s) {
         ) +
         sect(
           'AP schedule',
-          (!p.ppm
-            ? note('Set the map scale before checking cable runs.')
-            : p.rooms.length
-              ? cableSummary(p, s)
-              : note('Place an MDF or IDF on the map.')) +
-            `<p class="muted">Select a run to trace its route. Dashed lines use a right-angle estimate.</p>` +
+          (s.wires.some(Boolean) ? cableSummary(p, s) : row('Access points', p.aps.length)) +
+            (s.wires.some(Boolean)
+              ? '<p class="muted">Select a run to trace its route. Dashed lines use a right-angle estimate.</p>'
+              : '') +
             list
               .map(({ w, i }) =>
                 btn(
@@ -301,7 +350,7 @@ function cabling(p, s) {
                 ),
               )
               .join(''),
-          tabButton('csv', 'CSV ' + icon('Download', 13)),
+          s.wires.some(Boolean) ? tabButton('csv', 'CSV ' + icon('Download', 13)) : '',
         ),
     ) +
     foot(auto(p, s))
@@ -366,7 +415,8 @@ function drawingPanel(p, s) {
     content(
       sect(
         'Map scale',
-        row('Drawing', sizeText(p)) +
+        nextStep(p, s) +
+          row('Drawing', sizeText(p)) +
           row('Source', esc(p.source)) +
           btn('tool:scale', 'Ruler', 'Set scale', 'wide') +
           (p.image ? btn('ai', 'Sparkles', 'Analyze with OpenAI', 'wide ai') : ''),
@@ -408,7 +458,7 @@ function drawingPanel(p, s) {
               'wide',
             ),
         ) +
-        sect('Place equipment', roomControls() + btn('tool:aps', 'Wifi', 'Place access point', 'wide')) +
+        sect('Place equipment', roomControls() + btn('tool:aps', 'Wifi', 'Add one AP manually', 'wide')) +
         note('Click any wall, rack or marker to inspect it. Drag APs and rooms to move them.'),
     ) +
     foot(auto(p, s))
@@ -418,14 +468,18 @@ function scaleCard(p, s) {
   const ev = scaleEvidence(p)
   if (!ev) return ''
   const { refs, group, ppm, conflict, blocked } = ev
-  const size = sizeText({ ...p, ppm })
+  const size = sizeText({ ...p, ppm, outline: p.suggestions?.boundary || p.outline })
   const multiple = group.length > 1
-  const match = multiple ? `${group.length} matching dimensions` : 'Single dimension'
+  const match = multiple
+    ? `${group.length} matching ${group.every((r) => r.origin === 'PDF') ? 'PDF ' : ''}dimensions`
+    : 'Single dimension'
   const status = conflict ? 'Conflicting scales' : match
   const details = conflict
-    ? 'Check the highlighted lines. Choose a reliable dimension below or use a known length.'
+    ? 'The readings disagree. Select a dimension below, check both endpoints, then use that length. You can also mark a known distance.'
     : blocked
-      ? 'NTS or mixed scale. Select a length above to check its endpoints. Verify this estimate on site.'
+      ? ev.canPreview
+        ? 'The sheet has a scale warning. Preview with this estimate, then verify a long distance on site.'
+        : 'The sheet has a scale warning. Check the endpoints of a printed length before using it.'
       : ev.auto
         ? 'Matched PDF labels to dimension lines. Check the boundary before planning.'
         : 'Check both ends of the highlighted lines before using this estimate.'
@@ -434,7 +488,7 @@ function scaleCard(p, s) {
       btn(
         'reference:' + i,
         '',
-        `<b>${i + 1}</b>${esc(r.label)}<small>${r.origin}</small>`,
+        `<b>D${i + 1}</b>${esc(r.label)}<small>${r.origin}</small>`,
         'ref' + (s.refIndex === i ? ' active' : '') + (group.includes(r) ? '' : ' outlier'),
       ),
     )
@@ -442,9 +496,14 @@ function scaleCard(p, s) {
   return `<div class="evidence"><div class="captionRow">${icon('ScanSearch', 16)}${p.planPanel ? 'Floor plan isolated' : 'Dimension check'}</div>
   <h3>${status}</h3>${conflict && !multiple ? '' : `<strong>${size}</strong><small>Estimated boundary</small>`}
   ${multiple ? `<p>${(ev.spread * 100).toFixed(1)}% spread across ${group.length} readings</p>` : ''}
+  <p>${details}</p>
+  ${ev.supplemental ? '<p>Used the printed PDF spans. ' + ev.supplemental + ' supplemental readings are listed separately.</p>' : ''}
+  <details class="measurementList" ${!ev.canPreview || s.refIndex != null ? 'open' : ''}><summary>Check dimensions · D1–D${refs.length}</summary>
+  <p>D labels mark lengths. Click one to see its endpoints. Circular blue markers show APs after placement.</p>
   <div class="refs">${controls}</div>
   ${s.refIndex != null && refs[s.refIndex] ? btn('allRefs', 'Maximize', 'Show all dimensions', 'link') : ''}
-  <p>${details}</p>${!conflict ? primary('adoptScale', p.ppm ? 'Use detected scale' : 'Use estimated scale', 'Check') : ''}
+  </details>
+  ${!conflict ? (ev.canPreview ? btn('adoptScale', 'Ruler', p.ppm ? 'Use detected scale' : 'Apply scale only', 'link') : primary('adoptScale', p.ppm ? 'Use detected scale' : 'Use estimated scale', 'Check')) : ''}
   ${conflict && s.refIndex != null && refs[s.refIndex] ? primary('singleScale', 'Use only ' + esc(refs[s.refIndex].label), 'Ruler') : ''}</div>`
 }
 function scalePanel(p, s) {
@@ -461,10 +520,11 @@ function scalePanel(p, s) {
   return (
     head('Scale & dimensions') +
     content(
-      scaleCard(p, s) +
+      (s.pending.length || p.ppm ? '' : nextStep(p, s)) +
+        scaleCard(p, s) +
         reviewNotes(p) +
         (p.ppm && p.suggestions?.ai ? primary('keepScale', 'Keep scale & review features', 'Check') : '') +
-        (p.image
+        (p.image && !p.suggestions?.ai
           ? `<div class="readPlan">${btn('ai', 'Sparkles', 'Analyze with OpenAI', 'wide ai')}
       ${btn('ocr', 'ScanSearch', 'Read labels on this device', 'wide')}
       <p class="muted">${s.readNote ? esc(s.readNote) : 'Use local scanning for images. AI can also suggest walls, racks and labeled closets.'}</p></div>`
@@ -505,7 +565,9 @@ function scalePanel(p, s) {
           'Know the square footage? Select Square feet and click opposite room corners. Use a long reference to reduce scale error.',
         ),
     ) +
-    foot(btn('home', 'ArrowLeft', 'Back to plan', 'wide'))
+    foot(
+      readyForPreview(p) && !s.pending.length ? auto(p, s) : btn('home', 'ArrowLeft', 'Back to plan', 'wide'),
+    )
   )
 }
 function detections(p, s) {
@@ -516,9 +578,11 @@ function detections(p, s) {
   return (
     head('Review drawing') +
     content(
-      (p.references?.length
-        ? `<div class="evidence"><div class="captionRow">${icon('Ruler', 15)}${esc(p.source)}</div><strong>${sizeText(p)}</strong>${btn('tool:scale', '', 'Review measurements', 'link')}</div>`
-        : '') +
+      (!p.ppm
+        ? scaleCard(p, s)
+        : p.references?.length
+          ? `<div class="evidence"><div class="captionRow">${icon('Ruler', 15)}${esc(p.source)}</div><strong>${sizeText(p)}</strong>${btn('tool:scale', '', 'Review measurements', 'link')}</div>`
+          : '') +
         reviewNotes(p) +
         (!a.ai && p.image ? btn('ai', 'Sparkles', 'Analyze with OpenAI', 'wide ai') : '') +
         sect(
@@ -566,20 +630,11 @@ function detections(p, s) {
               : '') +
             `<p class="muted">Apply the marks you want, then select any of them to change the loss or remove it.</p>` +
             btn('tool:outline', 'Pentagon', 'Trace coverage area', 'wide') +
+            (readyForPreview(p) ? btn('featuresOnly', 'Check', 'Apply features only', 'wide') : '') +
             btn('skipDetect', 'X', 'Skip suggestions', 'wide'),
         ),
     ) +
-    foot(
-      primary(
-        'acceptDetect',
-        p.ppm && (p.rooms.length || (s.useRooms && left('rooms')))
-          ? 'Apply & preview APs'
-          : p.ppm
-            ? 'Apply & place MDF'
-            : 'Apply suggestions',
-        'Check',
-      ),
-    )
+    foot(readyForPreview(p) ? auto(p, s) : primary('acceptDetect', 'Apply features & set scale', 'Check'))
   )
 }
 const mountOption = (checked) =>
@@ -590,7 +645,7 @@ function toolPanel(p, s) {
   const title = {
     MDF: 'Place MDF',
     IDF: 'Place IDF',
-    aps: 'Place access point',
+    aps: 'Add one AP manually',
     walls: 'Draw walls',
     racks: 'Mark racks',
     zones: 'Mark priority area',
@@ -600,9 +655,9 @@ function toolPanel(p, s) {
   }[t]
   const barrier = ['walls', 'racks'].includes(t)
   const message = {
-    MDF: 'Mark the main distribution frame. Each AP uses the closest room by estimated run length.',
-    IDF: 'Mark an intermediate distribution frame. Unassigned APs automatically use the shortest estimated run.',
-    aps: 'Click a clear mounting location. A manually added AP is pinned when you replan.',
+    MDF: 'Click the map once to mark the main equipment room. Each AP uses the nearest room by estimated cable length.',
+    IDF: 'Click the map to mark an additional equipment room. Unassigned APs use the shortest estimated run.',
+    aps: 'Click the map to add one pinned AP. To plan the whole floor, choose Auto-place APs below.',
     walls: 'Click both ends of each wall segment.',
     racks: 'Click opposite corners of each rack row. APs and coverage samples stay out of racks.',
     zones:
@@ -627,17 +682,30 @@ function toolPanel(p, s) {
             ? btn('backPoint', 'Undo2', 'Undo point', 'wide', count === 1 && t === 'route' ? 'disabled' : '')
             : '') +
           (p[t] ? row('On this floor', p[t].length) : '') +
-          (t === 'MDF' || t === 'IDF' ? row('Equipment rooms', p.rooms.length) + roomControls() : '') +
+          (t === 'MDF' || t === 'IDF'
+            ? row('Rooms already marked', p.rooms.length) +
+              note(
+                !readyForPreview(p)
+                  ? 'After marking the room, confirm a distance to calculate cable runs.'
+                  : !p.aps.length
+                    ? 'An AP preview opens after you place the room. Review and apply it to see cable runs.'
+                    : 'Cable runs update as soon as you place the room.',
+              )
+            : '') +
           (t === 'walls' ? btn('tool:racks', 'Columns3', 'Mark racks', 'wide') : '') +
           (t === 'racks' ? btn('tool:MDF', 'Server', 'Next · Place MDF', 'wide') : ''),
       ),
     ) +
     foot(
-      t === 'route'
-        ? primary('finish', 'Finish route', 'Check')
-        : t === 'outline'
-          ? primary('finish', 'Close boundary', 'Pentagon', count < 3)
-          : primary('home', 'Done', 'Check'),
+      t === 'MDF' || t === 'IDF'
+        ? btn('home', 'X', 'Cancel placement', 'wide')
+        : t === 'aps'
+          ? auto(p, s) + btn('home', '', 'Exit manual placement', 'link wide')
+          : t === 'route'
+            ? primary('finish', 'Finish route', 'Check')
+            : t === 'outline'
+              ? primary('finish', 'Close boundary', 'Pentagon', count < 3)
+              : primary('home', 'Done', 'Check'),
     )
   )
 }
@@ -713,7 +781,9 @@ function inspect(p, s) {
               : '',
           )
           .join('') +
-        note('Drag the room to recalculate distances. Traced routes keep their bends.'),
+        (p.aps.length
+          ? note('Drag the room to recalculate distances. Traced routes keep their bends.')
+          : nextStep(p, s) + auto(p, s)),
     )
   } else {
     title = { zones: 'Priority area', racks: 'Rack row', omit: 'Excluded area', walls: 'Wall segment' }[k]

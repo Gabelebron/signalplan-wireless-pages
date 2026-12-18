@@ -22,7 +22,9 @@ export function nameForm(name, { file, pages, ai, rename } = {}) {
   const label = rename ? 'Save name' : ai ? 'Create &amp; analyze' : 'Create project'
   const hint = rename
     ? 'This changes the name for everyone on the team.'
-    : 'Your new project will be shared with the team.'
+    : ai
+      ? 'The project is shared on creation. Review the proposed APs and place your MDF before applying the layout.'
+      : 'Your new project will be shared with the team.'
   return `<form id="projectForm">${fileInfo}
     ${field}
     ${pages > 1 ? num('page', 'PDF page', 1, 'of ' + pages, 1, pages, 1, 'required') : ''}

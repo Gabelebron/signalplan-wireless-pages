@@ -11,9 +11,7 @@ import {
   distance,
   checkAll,
   cable,
-  optimize,
   survey,
-  percent,
   radio,
   allowed,
   obstruction,
@@ -59,6 +57,15 @@ import { showSignIn, openingWorkspace } from './signin.mjs'
 import { hosting, observeHost } from './relay.mjs'
 import { designForm, designChanged, designHelper, readDesign, connectionPanel } from './design.mjs'
 import { savedPreferences, applyDesign, rackStyle } from './preferences.mjs'
+import {
+  calculateLayout,
+  featureSelection,
+  nextRoom,
+  prepareLayout,
+  readyForPreview,
+  withFeatures,
+} from './planning.mjs'
+import { layoutReview } from './preview.mjs'
 import { nameForm, projectList, suggestedName, nameInUse, confirmTrash } from './catalog.mjs'
 import {
   sharedList,
@@ -161,9 +168,12 @@ function persist() {
 function drain() {
   if (writing || !pendingWrite || !account) return writing
   updateStatus('Saving to team…')
-  const snapshot = pendingWrite
+  const snapshot = pendingWrite,
+    version = revision
   pendingWrite = null
-  writing = sharedWrite(snapshot, revision)
+  // Register our own write before Firebase echoes the catalog update to watchList.
+  writing = Promise.resolve()
+    .then(() => sharedWrite(snapshot, version))
     .then((n) => {
       if (p?.key !== snapshot.key) return
       revision = n
@@ -248,6 +258,8 @@ function fitPlan(showScale = false) {
   s.pan = { x: b.x + b.w / 2 - p.w / 2, y: b.y + b.h / 2 - p.h / 2 + 8 * newBox.unit }
 }
 function openPlan(plan, fresh = false, version = 0) {
+  s.reviewFor = s.previewFor = null
+  preview = null
   $('emptyWorkspace').hidden = true
   document.querySelector('main').hidden = false
   revision = version
@@ -368,13 +380,10 @@ function pick(kind, index) {
 function suggestions() {
   s.proposals = true
   s.view = 'drawing'
-  s.rejected.clear()
-  s.useWalls = p.walls.length === 0 && p.suggestions.walls.length <= 32
-  s.useRacks = p.racks.length === 0
-  s.useRooms = !!p.suggestions.rooms?.length && !p.rooms.length
-  s.useZones = !!p.suggestions.zones?.length
-  s.useOmit = !!p.suggestions.omit?.length
-  s.useBoundary = !!p.suggestions.boundary
+  if (s.reviewFor !== p.suggestions) {
+    s.reviewFor = p.suggestions
+    Object.assign(s, featureSelection(p))
+  }
 }
 function afterScale() {
   reset()
@@ -393,7 +402,7 @@ function afterScale() {
     s.tool = 'MDF'
   } else s.view = 'coverage'
 }
-function setScale(ppm, source) {
+function setScale(ppm, source, startPreview = true) {
   if (!Number.isFinite(ppm) || ppm <= 0 || ppm > 1e6 || Math.max(p.w, p.h) / ppm > 100000)
     return notify('Check the unit and distance.')
   change(() => {
@@ -402,6 +411,7 @@ function setScale(ppm, source) {
     fitPlan()
     afterScale()
   })
+  if (startPreview && !p.aps.length && radio(p)) return autoPlan()
   notify('Scale applied. Distances updated.')
 }
 function checkInput(id) {
@@ -429,14 +439,17 @@ function addPoint(q) {
   }
   if (t === 'pan') return
   if (t === 'MDF' || t === 'IDF') {
-    let n = 1
-    while (p.rooms.some((r) => r.id === t + n)) n++
     change(() => {
-      p.rooms.push({ ...q, id: t + n })
+      p.rooms.push(nextRoom(p.rooms, t, q))
+      if (p.suggestions && s.reviewFor === p.suggestions) s.useRooms = false
       reset()
       s.view = 'cabling'
     })
-    notify(t + ' added. Cable runs recalculated.')
+    s.previewFor = null
+    if (!p.aps.length && readyForPreview(p)) {
+      autoPlan([], 'cabling').catch(fail)
+    } else
+      notify(t + ' added. ' + (!p.ppm ? 'Set the floor scale to check runs.' : 'Cable runs recalculated.'))
     return
   }
   if (t === 'aps') {
@@ -493,79 +506,121 @@ function finish() {
     })
   }
 }
-async function autoPlan() {
-  if (!p.ppm) return setTool('scale')
-  busy('Calculating AP positions')
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-  const proposed = optimize(p)
-  if (!proposed.aps.length)
+let placement
+function calculateInBackground(plan, signal) {
+  // Leave the drawing on the main thread. The search only needs geometry.
+  return new Promise((resolve, reject) => {
+    let worker
+    const cancel = () => finish(null)
+    function finish(result, error) {
+      signal.removeEventListener('abort', cancel)
+      worker?.terminate()
+      if (error) return reject(Error(error))
+      if (result) result.floor.image = plan.image
+      resolve(result)
+    }
+    function fallback() {
+      if (signal.aborted) return
+      try {
+        finish(calculateLayout(plan))
+      } catch (e) {
+        finish(null, e.message)
+      }
+    }
+    try {
+      worker = new Worker(new URL('./placement-worker.mjs?v=10', import.meta.url), { type: 'module' })
+      signal.addEventListener('abort', cancel, { once: true })
+      worker.onmessage = ({ data }) => finish(data.layout, data.error)
+      worker.onerror = (e) => {
+        e.preventDefault()
+        fallback()
+      }
+      worker.postMessage({ ...plan, image: '' })
+    } catch {
+      fallback()
+    }
+  })
+}
+function drawPreview() {
+  dialog('Review proposed layout', layoutReview(p, preview, s.stats))
+}
+async function autoPlan(extraRooms, view = 'coverage') {
+  const base = p
+  if (!extraRooms) extraRooms = s.previewFor === p ? s.previewRooms : []
+  s.previewFor = null
+  s.previewRooms = []
+  const plan = prepareLayout(base, s.reviewFor === base.suggestions && base.suggestions ? s : undefined)
+  if (!plan) {
+    setTool('scale')
+    return notify('Confirm one printed distance before placing APs.')
+  }
+  if (!radio(plan)) {
+    reset()
+    s.panel = 'settings'
+    render()
+    return notify('Enter the external antenna gain for this AP.')
+  }
+  if (extraRooms.length) {
+    plan.rooms = [...plan.rooms]
+    extraRooms = extraRooms.map((q) => {
+      const room = nextRoom(plan.rooms, q.id.slice(0, 3), q)
+      plan.rooms.push(room)
+      return room
+    })
+  }
+  placement?.abort()
+  const job = new AbortController()
+  placement = job
+  dialog(
+    'Calculating AP positions',
+    '<div class="loader"></div><p class="muted" role="status">Checking ' +
+      plan.walls.length +
+      ' walls and ' +
+      plan.racks.length +
+      ' rack rows for ' +
+      esc(plan.cfg.model) +
+      ' coverage. ' +
+      (plan.rooms.length
+        ? 'Testing cable reach from ' +
+          plan.rooms.length +
+          ' marked room' +
+          (plan.rooms.length === 1 ? '' : 's') +
+          '.'
+        : 'You can add your MDF in the preview.') +
+      '</p>' +
+      btn('close', 'X', 'Cancel', 'wide'),
+  )
+  let proposal
+  try {
+    proposal = await calculateInBackground(plan, job.signal)
+  } finally {
+    if (placement === job) placement = null
+  }
+  if (job.signal.aborted || !modal.open || base !== p || !account || !modal.querySelector('.loader')) return
+  if (!proposal) {
+    if (preview?.base === base && extraRooms.length) {
+      preview.error = 'No APs could reach this room. Try another location or check the cable settings.'
+      return drawPreview()
+    }
     return dialog(
       'No eligible mounts',
-      note(
-        'Check the scale, mount clearance, antenna settings and cable reach. Try moving or adding an IDF.',
-        'warn',
-      ) + btn('close', 'ArrowLeft', 'Review plan', 'wide'),
+      note('Check scale, clearance, antenna settings and cable reach. Try moving or adding an IDF.', 'warn') +
+        btn('close', 'ArrowLeft', 'Review plan', 'wide'),
     )
-  preview = proposed.aps
-  const stats = survey({ ...p, aps: preview })
-  const before = s.stats
-  const over = preview.filter((a) => cable(p, a)?.status === 'over').length
-  const lengths = preview.map((a) => cable(p, a)?.total).filter(Number.isFinite)
-  dialog(
-    'Review proposed layout',
-    `<p>${preview.length} Aruba ${p.cfg.model} access points · ${preview.filter((a) => a.locked).length} pinned</p>` +
-      row('Access points', p.aps.length + ' → ' + preview.length) +
-      row(
-        'Estimated coverage',
-        (before ? percent(before.primary, before.n) + ' → ' : '') +
-          (stats ? percent(stats.primary, stats.n) : '—'),
-      ) +
-      (stats
-        ? row(
-            'Two APs at target',
-            (before ? percent(before.secondary, before.n) + ' → ' : '') + percent(stats.secondary, stats.n),
-          ) +
-          (stats.focusTotal
-            ? row(
-                'Priority areas · ' + (p.cfg.redundancy === 'dual' ? '2+ APs' : '1+ AP'),
-                percent(stats.focusCount, stats.focusTotal),
-              )
-            : '')
-        : '') +
-      (p.cfg.redundancy === 'dual' && stats && stats.secondary < stats.n
-        ? note('Some areas still lack a second AP at target. Review spacing, signal and cable reach.', 'warn')
-        : '') +
-      (p.cfg.priority === 'zones' && !p.zones?.length
-        ? note('No priority area is marked. Use Drawing to mark one and preview again.')
-        : '') +
-      row('Gap samples', (before ? before.gaps + ' → ' : '') + (stats ? stats.gaps : '—')) +
-      (lengths.length
-        ? row('Longest estimated channel', inFeet(Math.max(...lengths), 1) + ' ft') +
-          row(
-            'Total including patch cords',
-            Math.ceil(inFeet(lengths.reduce((a, b) => a + b, 0))).toLocaleString('en-US') + ' ft',
-          )
-        : '') +
-      (!p.rooms.length
-        ? note('No equipment room marked. Copper reach is unchecked.', 'warn')
-        : over
-          ? note(over + ' pinned runs exceed a limit.', 'warn')
-          : note('New mounts meet both cable limits for the assumed route. Verify the pathways.')) +
-      (stats && stats.gaps && before && stats.gaps > before.gaps
-        ? note(
-            'This design leaves more gaps than your current layout. Check the mount and cable constraints before applying.',
-            'warn',
-          )
-        : '') +
-      (proposed.unwired
-        ? note(
-            'Some candidate locations are too far from a closet. An additional IDF may help close gaps.',
-            'warn',
-          )
-        : '') +
-      note('This replaces unpinned APs and their routes. You can undo the change.') +
-      `<div class="split">${btn('close', '', 'Keep current')}${btn('apply', 'Check', 'Apply layout', 'primary')}</div>`,
-  )
+  }
+  preview = { ...proposal, base, view, extraRooms, heat: heatImage(proposal.stats, plan.cfg.target) }
+  drawPreview()
+}
+function markPreview(e, svg) {
+  if (!preview?.marking || preview.base !== p) return
+  const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse())
+  const plan = preview.floor
+  if (q.x < 0 || q.y < 0 || q.x > p.w || q.y > p.h || !allowed(plan, q)) {
+    preview.error = 'Choose a clear point inside the floor, away from rack footprints.'
+    return drawPreview()
+  }
+  const room = nextRoom(plan.rooms, preview.marking, q)
+  return autoPlan([...preview.extraRooms, room], 'cabling').catch(fail)
 }
 async function openShared(id, ready = false) {
   if (!ready && !(await flushed())) return
@@ -748,13 +803,17 @@ function importing() {
     '<button class="dropzone" data-act="choose">' +
       icon('ImagePlus', 32) +
       '<strong>Choose a file or drop it here</strong><span>PDF, PNG, JPG, WebP or SignalPlan JSON</span></button>' +
-      note('Choose a file, then name your project before sharing it with the team.') +
+      note(
+        paired()
+          ? 'Choose a file for a local measurement check, or use Import with AI below to scan walls and racks and preview APs.'
+          : 'Choose a file to check measurements on this device. Connect the team service for AI analysis.',
+      ) +
       (paired()
         ? menu(
             'importAI',
             'Sparkles',
             'Import with AI',
-            'Set preferences, choose a file and name your project before analysis',
+            'Choose your AP model, add the file and name it. Review placement, then apply.',
           )
         : menu('ai', 'Sparkles', 'Team AI connection', 'Check availability and use GPT-6.3 Astra')) +
       btn('projects', 'Folder', 'Back to projects', 'wide'),
@@ -869,7 +928,9 @@ async function createImport(job, name, page) {
     notify(
       result.ppm
         ? 'Matched PDF dimensions. Check the proposed layout.'
-        : 'Found printed dimensions. Review the highlighted measurements.',
+        : readyForPreview(result)
+          ? 'Scale estimate ready. Choose Auto-place APs to preview.'
+          : 'Found printed dimensions. Check a highlighted length.',
     )
   else if (!result.scaleHint?.ratio && !result.dimensionLabels?.length) await analyzePlan(false)
 }
@@ -898,7 +959,7 @@ async function teamPanel() {
       row('Service', msg) +
       btn('ai', 'Sparkles', 'Team AI connection', 'wide') +
       (admin
-        ? '<details><summary>Always-on AI service</summary><p>Keep AI available when your computer is off. <a href="./signalplan-cloud.zip" download>Download Windows setup</a>, extract all files and run <b>Set up hosted AI.cmd</b> as the Firebase project administrator. Enter your OpenAI key at the Firebase secret prompt. Hosting and API charges may apply.</p><p>After setup, check the service below. This check does not submit a drawing.</p>' +
+        ? '<details><summary>Always-on AI service</summary><p>Keep AI available when your computer is off. <a href="./signalplan-cloud.zip?v=10" download>Download Windows setup</a>, extract all files and run <b>Set up hosted AI.cmd</b> as the Firebase project administrator. Enter your OpenAI key at the Firebase secret prompt. Hosting and API charges may apply.</p><p>After setup, check the service below. This check does not submit a drawing.</p>' +
           btn(
             'toggleCloud',
             'Server',
@@ -943,6 +1004,10 @@ async function analyzePlan(ai) {
         props.boundary)
     )
     if (!result.references.length && !geometry && !result.review?.length && !result.labels?.length) {
+      if (readyForPreview(p)) {
+        if (ai) return await autoPlan().catch(fail)
+        return notify('No new dimensions. Your existing measurements are available.')
+      }
       setTool('scale')
       s.readNote =
         'No reliable length and endpoints found. Use a marked length, a known area or a clearer crop.'
@@ -968,19 +1033,28 @@ async function analyzePlan(ai) {
       if (result.variableScale) p.variableScale = true
       if (ai) p.review = result.review || []
       if (geometry) {
-        if (!props.walls.length && p.suggestions?.walls) props.walls = p.suggestions.walls
-        if (!props.racks.length && p.suggestions?.racks) props.racks = p.suggestions.racks
         p.suggestions = props
       }
       s.view = 'drawing'
-      if (p.ppm && !result.variableScale && !result.references.length) {
-        if (geometry) suggestions()
-      } else s.tool = 'scale'
+      if (readyForPreview(p)) {
+        if (p.suggestions) suggestions()
+        else s.view = 'coverage'
+      } else {
+        s.tool = 'scale'
+        fitPlan(true)
+      }
       s.readNote = result.references.length
-        ? 'Select a length to inspect it. Verify the scale and review any suggested features.'
-        : 'Labels could not be matched to complete dimension lines. Choose a length under Quick reference or supply a reference.'
+        ? 'Select a dimension to inspect its endpoints. Confirm the scale before planning.'
+        : 'Choose a printed length or mark a reference on the drawing.'
     })
-    notify('Check the detected dimensions and features before planning.')
+    if (ai && readyForPreview(p)) {
+      await autoPlan().catch(fail)
+    } else
+      notify(
+        readyForPreview(p)
+          ? 'Measurements found. Preview AP placement.'
+          : 'Confirm a printed distance to continue.',
+      )
   } catch (e) {
     if (controller.signal.aborted || start !== p || !$('scanStatus')) return
     if (ai) aiDialog(e.message)
@@ -994,12 +1068,13 @@ async function analyzePlan(ai) {
 }
 function help() {
   dialog(
-    'Planning a floor',
-    `<ol><li><b>Import a map.</b> The planner checks dimension labels against their lines. Select a numbered length to inspect it. Confirm any estimated scale. For a scan, try local text recognition. You can also use a known width or two points.</li>
-  <li><b>Review the drawing.</b> Trace a boundary if needed. Check detected lines, materials, racks and excluded areas.</li>
-  <li><b>Mark MDFs and IDFs.</b> Click a room tool and then the map. Set rise, slack and patch lengths in Cabling.</li>
-  <li><b>Choose an AP.</b> Check power, gain, target and mounting height. Run auto-placement. Drag or pin APs to refine.</li>
-  <li><b>Check the result.</b> Click gaps or a cable run. Trace real bends and export a schedule and site report.</li></ol>
+    'Quick guide',
+    `<ol class="quickGuide">
+  <li><b>Import your plan.</b> Choose Import with AI, confirm your AP model and mounting height, then choose a file. Name it and select Create &amp; analyze. For an existing map, use Design &amp; AI → Analyze this plan.</li>
+  <li><b>Check the scale.</b> D1, D2 and similar tags identify measurements. When enough agree, a preview opens automatically after AI analysis. If asked for a distance, select a printed length and check the two endpoints, or click two points and enter the distance in feet.</li>
+  <li><b>Check the preview.</b> Blue circles are APs. Use Drawing to inspect walls and rack rows. Select Place MDF on map and click your equipment room. The preview recalculates locations and cable runs. Add an IDF where needed.</li>
+  <li><b>Save the layout.</b> Choose Apply estimate or Apply layout. Coverage shows estimated signal. Cabling lists runs in feet. Click a run to trace tray bends and check allowances. Verify scale, mount heights, coverage and routes on site.</li>
+  <li><b>Make changes.</b> Auto-place APs previews the whole floor without a new AI request. Add one AP manually waits for a map click. Manually placed or moved APs stay pinned until you unpin them.</li></ol>
   <details><summary>What the measurements mean</summary><p>The spread compares the largest and smallest scale estimates in a matching group. It does not measure real-world accuracy. Printed dimensions can differ from a drawing marked NTS (not to scale). Verify a long reference on site. Selecting a numbered length zooms to its endpoints.</p></details>
   <details><summary>How signal estimates work</summary><p>A 5.2 GHz log-distance model uses the lower of AP transmit power and client EIRP, plus AP gain, minus reserve, 46.77 dB at 3.28 ft, distance loss and barrier losses. Distance includes the height difference. Path loss grows by 10 × n × log₁₀(distance in feet / 3.28084).</p>
   <p>AP-635 and AP-565EX use published 5 GHz peak gains. AP-634 needs an external gain after cable loss. Peak gain in every direction is optimistic. This model has no 3D antenna patterns, stock database, interference or capacity simulation.</p>
@@ -1016,6 +1091,7 @@ async function action(cmd) {
   switch (id) {
     case 'close':
     case 'cancelScan':
+      placement?.abort()
       activeScan?.abort()
       modal.close()
       return
@@ -1134,6 +1210,11 @@ async function action(cmd) {
     case 'readAI':
       return analyzePlan(id === 'readAI')
     case 'reference': {
+      if (s.tool !== 'scale') {
+        reset()
+        s.tool = 'scale'
+        s.view = 'drawing'
+      }
       s.refIndex = Number(arg)
       s.pending = []
       const { a, b } = p.references[s.refIndex]
@@ -1173,7 +1254,7 @@ async function action(cmd) {
         ' dimension' +
         (group.length > 1 ? 's' : '') +
         (evidence.blocked ? ' · NTS estimate' : '')
-      return setScale(one ? ref.ppm : evidence.ppm, source)
+      return setScale(one ? ref.ppm : evidence.ppm, source, one || !evidence.canPreview)
     }
     case 'help':
       help()
@@ -1255,18 +1336,56 @@ async function action(cmd) {
       break
     case 'auto':
       return autoPlan()
-    case 'apply':
+    case 'previewView':
+    case 'previewRoom':
+    case 'previewRoomStop':
+      if (!preview || preview.base !== p) return
+      preview.error = ''
+      preview.marking = id === 'previewRoom' ? arg : null
+      preview.view = id === 'previewView' ? arg : 'cabling'
+      return drawPreview()
+    case 'undoPreviewRoom':
+      if (preview?.base === p) return autoPlan(preview.extraRooms.slice(0, -1), 'cabling')
+      return
+    case 'reviewFeatures':
+    case 'reviewScale':
+      if (preview?.base === p && preview.extraRooms.length) {
+        s.previewFor = p
+        s.previewRooms = preview.extraRooms
+        notify('Your room will be included in the next preview.')
+      }
+      modal.close()
+      if (id === 'reviewScale') return setTool('scale')
+      if (!s.proposals && p.suggestions) {
+        reset()
+        suggestions()
+      }
+      return render()
+    case 'apply': {
+      if (!preview || preview.marking || preview.base !== p) return
+      const { floor, view } = preview
+      validate(floor)
       modal.close()
       side.classList.add('animate')
-      return change(() => {
-        p.aps = preview
+      change(() => {
+        p = floor
         reset()
-        s.view = 'coverage'
+        fitPlan()
+        s.showPins = true
+        s.view = view === 'cabling' && p.rooms.length ? 'cabling' : 'coverage'
         s.layer = 'all'
         map.classList.remove('reveal')
         void map.getBoundingClientRect()
         map.classList.add('reveal')
       })
+      return notify(
+        p.aps.length +
+          ' APs applied. ' +
+          (p.rooms.length
+            ? 'Use Coverage or Cabling to inspect the layout.'
+            : 'Mark an MDF in Cabling to check cable lengths.'),
+      )
+    }
     case 'useHint':
       return setScale(
         (p.scaleHint.pxPerPoint * 72) / (0.0254 * p.scaleHint.ratio),
@@ -1316,29 +1435,11 @@ async function action(cmd) {
       break
     }
     case 'acceptDetect':
+    case 'featuresOnly':
     case 'skipDetect':
       change(() => {
-        if (id === 'acceptDetect') {
-          if (s.useWalls) p.walls.push(...p.suggestions.walls.filter((_, i) => !s.rejected.has('walls' + i)))
-          if (s.useRacks) p.racks.push(...p.suggestions.racks.filter((_, i) => !s.rejected.has('racks' + i)))
-          if (s.useZones)
-            p.zones.push(...(p.suggestions.zones || []).filter((_, i) => !s.rejected.has('zones' + i)))
-          if (s.useOmit)
-            p.omit.push(
-              ...(p.suggestions.omit || [])
-                .filter((_, i) => !s.rejected.has('omit' + i))
-                .map((r) => ({ ...r, mountOnly: true })),
-            )
-          if (s.useBoundary && p.suggestions.boundary) p.outline = p.suggestions.boundary
-          if (s.useRooms)
-            (p.suggestions.rooms || []).forEach(({ x, y, kind }, i) => {
-              if (s.rejected.has('rooms' + i)) return
-              let n = 1
-              while (p.rooms.some((r) => r.id === kind + n)) n++
-              p.rooms.push({ x, y, id: kind + n })
-            })
-        }
-        delete p.suggestions
+        if (id !== 'skipDetect') p = withFeatures(p, s)
+        else delete p.suggestions
         reset()
         if (!p.ppm) s.tool = 'scale'
         else if (!p.rooms.length) {
@@ -1346,7 +1447,7 @@ async function action(cmd) {
           s.tool = 'MDF'
         } else s.view = 'coverage'
       })
-      if (id === 'acceptDetect' && p.ppm && p.rooms.length && radio(p)) return autoPlan()
+      if (id === 'acceptDetect' && readyForPreview(p)) return autoPlan()
       return
     case 'lock':
       return change(() => (entry.locked = !entry.locked))
@@ -1379,10 +1480,12 @@ async function action(cmd) {
   render()
 }
 document.addEventListener('click', (e) => {
+  const drawing = e.target.closest('#proposalMap')
+  if (drawing) return markPreview(e, drawing)
   const actionId = e.target.closest('[data-act]')?.dataset.act
   if (actionId) action(actionId).catch(fail)
 })
-bindBackdrop(modal, () => editingProject() || managing || activeScan || $('design'))
+bindBackdrop(modal, () => editingProject() || placement || preview || managing || activeScan || $('design'))
 modal.addEventListener('cancel', (e) => {
   if (!$('projectForm')) return
   e.preventDefault()
@@ -1404,6 +1507,8 @@ $('file').addEventListener('cancel', () => {
 })
 modal.addEventListener('close', () => {
   if (modal.open) return
+  placement?.abort()
+  preview = null
   importingDesign = null
   activeScan?.abort()
   releaseImport()
@@ -1416,7 +1521,7 @@ $('file').addEventListener('change', (e) => {
 document.addEventListener('dragover', (e) => {
   e.preventDefault()
   if (!e.dataTransfer.types.includes('Files')) return
-  if (editingProject()) {
+  if (editingProject() || preview || placement || activeScan) {
     e.dataTransfer.dropEffect = 'none'
     return
   }
@@ -1429,7 +1534,7 @@ document.addEventListener('drop', (e) => {
   e.preventDefault()
   if (!e.dataTransfer.types.includes('Files')) return
   stage.classList.remove('dragover')
-  if (editingProject()) return
+  if (editingProject() || preview || placement || activeScan) return
   intake(e.dataTransfer.files[0]).catch(fail)
 })
 side.addEventListener('change', (e) => {
@@ -1626,6 +1731,9 @@ function welcome(warning = '') {
 }
 function endSession(warning = '') {
   loadGeneration++
+  s.reviewFor = s.previewFor = null
+  placement?.abort()
+  preview = null
   releaseImport()
   unsubscribeList?.()
   stopHosted?.()
