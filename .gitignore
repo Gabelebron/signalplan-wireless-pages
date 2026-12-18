@@ -1,0 +1,7 @@
+node_modules/
+.firebase/
+.runtimeconfig.json
+.env
+.env.*
+.secret*
+*.log

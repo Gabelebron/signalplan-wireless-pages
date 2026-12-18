@@ -144,11 +144,20 @@ export function checkAll(p) {
     return issues
   })
 }
+// Keep the physical ceiling even when a site imposes a shorter channel.
+export const channelLimit = (c) =>
+  Number.isFinite(c.channelLimit) && c.channelLimit > 0 ? Math.min(100, c.channelLimit) : 100
 export function runLengths(m, c) {
   const link = m + c.rise + c.slack,
     total = link + c.cords
-  const remaining = Math.min(90 - link, 100 - total)
-  return { path: m, link, total, remaining, status: remaining < -1e-8 ? 'over' : remaining < 5 ? 'near' : 'ok' }
+  const remaining = Math.min(90 - link, channelLimit(c) - total)
+  return {
+    path: m,
+    link,
+    total,
+    remaining,
+    status: remaining < -1e-8 ? 'over' : remaining < 5 ? 'near' : 'ok',
+  }
 }
 function route(p, ap, r, manual) {
   const direct = distance(r, ap) / p.ppm
@@ -206,10 +215,23 @@ export function grid(p, res = 76) {
     }
   return { frame, cells, nx, ny, dx, dy }
 }
+// Priority areas affect placement, never the denominator of the whole-floor coverage figure.
+export function prioritySamples(p, samples) {
+  const focused = p.cfg.priority === 'aisles'
+  const rowStep = Math.max(samples.dx, samples.dy) * 2
+  const marks = focused ? aisleSites(p, rowStep) : []
+  const reach = rowStep * rowStep
+  for (const q of samples.cells) {
+    const marked = p.zones?.some((r) => inBox(q, r))
+    const aisle = focused && marks.some((a) => (q.x - a.x) ** 2 + (q.y - a.y) ** 2 <= reach)
+    q.priority = marked ? (p.cfg.priority === 'zones' ? 4 : 2.4) : aisle ? 2 : 1
+  }
+  return samples
+}
 export function survey(p, res = 90) {
   const rf = radio(p)
   if (!rf || !p.aps.length) return null
-  const samples = grid(p, res)
+  const samples = prioritySamples(p, grid(p, res))
   let primary = 0,
     secondary = 0
   for (const q of samples.cells) {
@@ -228,8 +250,12 @@ export function survey(p, res = 90) {
     if (count) primary++
     if (count >= 2) secondary++
   }
+  const focus = samples.cells.filter((q) => q.priority > 1)
+  const focusCount = focus.filter((q) => q.count >= (p.cfg.redundancy === 'dual' ? 2 : 1)).length
   const n = samples.cells.length
-  return n ? { ...samples, n, primary, secondary, gaps: n - primary } : null
+  return n
+    ? { ...samples, n, primary, secondary, focusCount, focusTotal: focus.length, gaps: n - primary }
+    : null
 }
 export function percent(n, total) {
   if (!total) return '—'
@@ -268,7 +294,8 @@ export function aisleSites(p, step) {
 export function optimize(p) {
   const rf = radio(p)
   if (!rf) throw Error('Confirm the scale and antenna gain first.')
-  const { cells, frame } = grid(p, 78)
+  const { cells, frame } = prioritySamples(p, grid(p, 78))
+  const goal = p.cfg.redundancy === 'dual' ? 2 : 1
   if (!cells.length) throw Error('No usable floor samples. Check the boundary and exclusions.')
   const border = edges(p.outline),
     pinned = p.aps.filter((a) => a.locked)
@@ -281,7 +308,7 @@ export function optimize(p) {
       const q = cells[i]
       if ((q.x - a.x) ** 2 + (q.y - a.y) ** 2 > limit) continue
       const diff = rf.predict(a, q) - p.cfg.target
-      if (diff >= 0) values.push({ i, weight: 1 + Math.min(diff, 10) * 0.014 })
+      if (diff >= 0) values.push({ i, weight: q.priority * (1 + Math.min(diff, 10) * 0.014) })
     }
     return values
   }
@@ -311,7 +338,13 @@ export function optimize(p) {
     }
     const list = coverage(a, reach)
     if (list.length)
-      candidates.push({ a, list, bias: (wire ? 1 - 0.0005 * wire.total : 1) * (aisles.includes(a) ? 1.04 : 1) })
+      candidates.push({
+        a,
+        list,
+        bias:
+          (wire ? 1 - 0.0005 * wire.total : 1) *
+          (aisles.includes(a) ? (p.cfg.priority === 'aisles' ? 1.22 : 1.04) : 1),
+      })
   }
   const selected = []
   while (candidates.length && picked.length < 160) {
@@ -321,8 +354,8 @@ export function optimize(p) {
       let value = 0,
         novel = 0
       for (const { i, weight } of c.list)
-        if (!counts[i]) {
-          value += weight
+        if (counts[i] < goal) {
+          value += weight * (counts[i] ? 0.52 : 1)
           novel++
         }
       if (novel && value * c.bias > score) {
@@ -338,7 +371,7 @@ export function optimize(p) {
   }
   for (let j = selected.length - 1; j >= 0; j--) {
     const { list } = selected[j]
-    if (list.every(({ i }) => counts[i] > 1)) {
+    if (list.every(({ i }) => counts[i] > goal)) {
       for (const { i } of list) counts[i]--
       selected.splice(j, 1)
     }

@@ -1,0 +1,8 @@
+{
+  "name":"signalplan-service",
+  "private":true,
+  "type":"module",
+  "engines":{"node":"22"},
+  "main":"index.mjs",
+  "dependencies":{"firebase-functions":"7.4.1","firebase-admin":"14.7.0"}
+}

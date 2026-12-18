@@ -1,0 +1,8 @@
+{
+  "functions": {
+    "source":"backend",
+    "runtime":"nodejs22",
+    "codebase":"signalplan",
+    "ignore":["node_modules",".git","*.log",".env*",".secret*"]
+  }
+}

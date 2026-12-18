@@ -1,6 +1,7 @@
 import { bounds, clamp, rectPoints, defaults, materials, models, validOutline, distance } from './engine.mjs'
 import { analyzeSheet, applyDrawingEvidence, sheetFeatures } from './sheet.mjs'
-import { parseLength } from './dimensions.mjs'
+import { validate } from './schema.mjs'
+export { validate, limits } from './schema.mjs'
 
 export const makePlan = (name, w, h) => ({
   version: 1,
@@ -14,6 +15,7 @@ export const makePlan = (name, w, h) => ({
   cfg: { ...defaults },
   outline: rectPoints({ x: 0, y: 0, w, h }),
   omit: [],
+  zones: [],
   aps: [],
   rooms: [],
   walls: [],
@@ -150,7 +152,11 @@ export function detect(data, w, h, sx = 1, sy = 1) {
         }
       }
     for (const l of aligned) if (l.pos >= left && l.pos <= right) used.add(l)
-    racks.push({ ...bounds([point(a, a.lo, left), point(b, b.hi, right)]), material: 'Stocked rack', loss: 9 })
+    racks.push({
+      ...bounds([point(a, a.lo, left), point(b, b.hi, right)]),
+      material: 'Stocked rack',
+      loss: 9,
+    })
     if (racks.length >= 60) break
   }
   // Repeated rails can produce several boxes for the very same rack. Collapse
@@ -293,91 +299,6 @@ export function scan(image) {
   ctx.drawImage(image, 0, 0, w, h)
   return detect(ctx.getImageData(0, 0, w, h).data, w, h, image.width / w, image.height / h)
 }
-const range = (n, min, max) => Number.isFinite(n) && n >= min && n <= max
-export const limits = {
-  power: [0, 30],
-  client: [0, 30],
-  margin: [0, 30],
-  gain: [-10, 25],
-  target: [-90, -35],
-  height: [1, 40],
-  device: [0, 15],
-  exponent: [1.5, 5],
-  spacing: [3, 80],
-  clearance: [0, 12],
-  rackClearance: [0, 12],
-  rise: [0, 100],
-  slack: [0, 100],
-  cords: [0, 100],
-}
-export function validate(p) {
-  function assert(ok) {
-    if (!ok) throw Error('Invalid SignalPlan file. Open a saved plan or import a PDF or image.')
-  }
-  assert(
-    p?.version === 1 &&
-      typeof p.name === 'string' &&
-      p.name.length < 300 &&
-      range(p.w, 16, 20000) &&
-      range(p.h, 16, 20000) &&
-      range(p.ppm, 0, 1e6),
-  )
-  assert(
-    (p.demo === true && !p.image) ||
-      (typeof p.image === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(p.image)),
-  )
-  assert(Object.hasOwn(models, p.cfg.model))
-  for (const [k, [lo, hi]] of Object.entries(limits))
-    assert((k === 'gain' && p.cfg.gain == null) || range(p.cfg[k], lo, hi))
-  const point = (q) => q && range(q.x, 0, p.w + 0.01) && range(q.y, 0, p.h + 0.01)
-  const rect = (q) => point(q) && range(q.w, 0, p.w) && range(q.h, 0, p.h)
-  const barrier = (q) => range(q.loss, 0, 80) && Object.hasOwn(materials, q.material)
-  const list = (l, n, test) => assert(Array.isArray(l) && l.length <= n && l.every(test))
-  list(p.outline, 1000, point)
-  assert(validOutline(p.outline))
-  list(p.racks, 500, (q) => rect(q) && barrier(q))
-  list(p.omit, 300, rect)
-  list(p.walls, 1000, (q) => point(q.a) && point(q.b) && barrier(q))
-  list(p.rooms, 100, (q) => point(q) && /^(MDF|IDF)\d+$/.test(q.id) && typeof q.id === 'string')
-  list(
-    p.aps,
-    500,
-    (q) =>
-      point(q) &&
-      Number.isSafeInteger(q.id) &&
-      q.id > 0 &&
-      (!q.room || p.rooms.some((r) => r.id === q.room)) &&
-      (!q.via || (Array.isArray(q.via) && q.via.length <= 500 && q.via.every(point))),
-  )
-  for (const arr of [p.aps, p.rooms]) assert(new Set(arr.map((q) => q.id)).size === arr.length)
-  if (p.scaleHint)
-    assert(
-      range(p.scaleHint.pxPerPoint, 0.00001, 1e6) && (!p.scaleHint.ratio || range(p.scaleHint.ratio, 1, 1e5)),
-    )
-  if (p.notice !== undefined) assert(typeof p.notice === 'string' && p.notice.length <= 600)
-  if (p.references)
-    list(
-      p.references,
-      32,
-      (r) =>
-        point(r.a) &&
-        point(r.b) &&
-        distance(r.a, r.b) > 0 &&
-        parseLength(r.label) > 0 &&
-        ['PDF', 'OCR', 'AI'].includes(r.origin),
-    )
-  if (p.dimensionLabels) list(p.dimensionLabels, 40, (t) => parseLength(t) > 0)
-  if (p.suggestions) {
-    list(p.suggestions.walls, 80, (q) => point(q.a) && point(q.b) && barrier(q))
-    list(p.suggestions.racks, 60, (q) => rect(q) && barrier(q))
-    if (p.suggestions.rooms) list(p.suggestions.rooms, 15, (r) => point(r) && ['MDF', 'IDF'].includes(r.kind))
-    if (p.suggestions.boundary) {
-      list(p.suggestions.boundary, 60, point)
-      assert(validOutline(p.suggestions.boundary))
-    }
-  }
-  return p
-}
 export function fromShared(f, name) {
   const p = makePlan(name, f.mapSize.width, f.mapSize.height)
   p.image = f.mapUrl
@@ -430,13 +351,4 @@ export function catalogFromPayload(data) {
         floors.push({ name, slug, active: active === id, f })
       }
   return floors.sort((a, b) => a.name.localeCompare(b.name))
-}
-export async function sharedFloors() {
-  // A read-only copy. Never send local images or edits to the public database.
-  const res = await fetch(
-    'https://avantor-site-budget-planner-default-rtdb.firebaseio.com/signalplan/state/payload.json',
-    { cache: 'no-store', signal: AbortSignal.timeout(15000) },
-  )
-  if (!res.ok) throw Error('The shared workspace is unavailable. Your local drafts are unchanged.')
-  return catalogFromPayload(await res.json())
 }

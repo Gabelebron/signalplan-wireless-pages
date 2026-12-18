@@ -1,5 +1,7 @@
 import { icons } from './icons.mjs'
-import { models, materials, percent, area, bounds, distance } from './engine.mjs'
+import { teamMode } from './team.mjs'
+import { rackStyle } from './preferences.mjs'
+import { models, materials, percent, area, bounds, distance, channelLimit } from './engine.mjs'
 import { limits } from './imports.mjs'
 import { roomLabel, apLabel } from './map.mjs'
 import { ft, inFeet, squareFeet } from './units.mjs'
@@ -64,8 +66,10 @@ export function top(p, state) {
   return `<button class="brand" data-act="projects" title="Open plans"><span class="mark">${icon('Wifi', 25)}</span>SignalPlan</button>
   <div class="crumb">${btn('projects', 'Folder', `<span><small>Projects</small>${esc(p.name)}</span>${icon('ChevronDown', 14)}`, 'ghost name', 'aria-label="Projects" aria-haspopup="dialog"')}
   ${p.demo ? '<span class="badge">Sample</span>' : ''}</div>
-  <div class="actions"><span id="saved">${icon('CheckCheck', 16)}${state.saved}</span>
+  <div class="actions"><button data-act="saveStatus" id="saved" class="link ${/Offline|failed|New team/.test(state.saved) ? 'error' : state.saved?.startsWith('Saving') ? 'saving' : ''}">${icon(/Offline|failed|New team/.test(state.saved) ? 'TriangleAlert' : 'CheckCheck', 16)}${esc(state.saved)}</button>
   ${tiny('help', 'CircleHelp', 'How to plan a floor')}
+  ${teamMode ? btn('team', 'Network', '<span>Team</span>', 'outline', 'aria-label="Team"') : ''}
+  ${btn('design', 'Sparkles', '<span>Design &amp; AI</span>', 'designLink', 'aria-label="Design &amp; AI" title="Design preferences and OpenAI"')}
   ${btn('import', 'Upload', '<span>Import plan</span>', 'outline', 'aria-label="Import plan"')}
   ${btn('export', 'Download', '<span>Export</span>' + icon('ChevronDown', 14), 'dark', 'aria-label="Export"')}</div>`
 }
@@ -153,6 +157,11 @@ export function cableSummary(p, s) {
         row('Longest channel', ft(longest)) +
         row('Equipment rooms', p.rooms.length)
 }
+export function reviewNotes(p) {
+  return p.review?.length
+    ? `<details class="reviewNotes" open><summary>${icon('Sparkles', 15)} AI site checks · ${p.review.length}</summary><ul>${p.review.map((t) => '<li>' + esc(t) + '</li>').join('')}</ul></details>`
+    : ''
+}
 function overview(p, s) {
   const t = s.stats,
     c = p.cfg,
@@ -178,13 +187,23 @@ function overview(p, s) {
         sect(
           'Signal coverage',
           summary +
+            (t?.focusTotal
+              ? row(
+                  'Priority · ' + (c.redundancy === 'dual' ? '2+ APs' : '1+ AP'),
+                  percent(t.focusCount, t.focusTotal),
+                )
+              : '') +
+            (c.redundancy === 'dual' ? row('Coverage goal', '2 APs at target') : '') +
             `<button class="detail" data-act="settings">${icon('Activity', 14)}5 GHz · ${c.target} dBm target${icon('ChevronRight', 14)}</button>` +
             (warning ? btn('issues', 'TriangleAlert', warning + ' mounts to review', 'warning wide') : ''),
           tabButton('layer', s.layer === 'gaps' ? 'Show all' : 'View gaps'),
         ) +
         sect(
           'Access points',
-          modelMenu(c) + gain(c) + row('Mounting height', ft(c.height)) + row('Target spacing', ft(c.spacing)),
+          modelMenu(c) +
+            gain(c) +
+            row('Mounting height', ft(c.height)) +
+            row('Target spacing', ft(c.spacing)),
           tabButton('settings', 'Edit'),
         ) +
         sect(
@@ -192,6 +211,7 @@ function overview(p, s) {
           cableSummary(p, s),
           tabButton('view:cabling', 'Details ' + icon('ChevronRight', 13)),
         ) +
+        reviewNotes(p) +
         sect(
           'Floor plan',
           row('Scale', esc(p.source)) +
@@ -215,7 +235,8 @@ function cabling(p, s) {
       sect(
         'Copper limits',
         row('Permanent link', '295.3 ft') +
-          row('Channel with cords', '328.1 ft') +
+          row('Channel with cords', ft(channelLimit(p.cfg))) +
+          btn('design', 'SlidersHorizontal', 'Design preferences', 'wide') +
           btn('wireFAQs', 'Settings2', 'Route allowances', 'wide'),
       ) +
         sect(
@@ -273,7 +294,9 @@ function assumptions(p, s, cableOnly = false) {
               ['cords', 'All patch cords', 'ft'],
             ]) +
               note(
-                'Plan distance + vertical + loops must stay within 295.3 ft. Include all cords for the 328.1 ft channel check.',
+                'Plan distance + vertical + loops must stay within 295.3 ft. Include all cords for the ' +
+                  ft(channelLimit(c)) +
+                  ' channel check.',
               ) +
               `<p class="muted">Enter the full rise and drop for each run. Review penetrations, tray detours, patching, cable type and site conditions with your installer.</p>`,
           )
@@ -319,6 +342,7 @@ function drawingPanel(p, s) {
           btn('tool:scale', 'Ruler', 'Set scale', 'wide') +
           (p.image ? btn('ai', 'Sparkles', 'Analyze with OpenAI', 'wide ai') : ''),
       ) +
+        reviewNotes(p) +
         sect(
           'Plan features',
           toolDefs
@@ -334,6 +358,12 @@ function drawingPanel(p, s) {
               ),
             )
             .join('') +
+            btn(
+              'tool:zones',
+              'Target',
+              'Mark priority area<span class="tail">' + (p.zones?.length || 0) + '</span>',
+              'listitem',
+            ) +
             (p.image
               ? btn(
                   'detect',
@@ -403,6 +433,7 @@ function scalePanel(p, s) {
     head('Scale & dimensions') +
     content(
       scaleCard(p, s) +
+        reviewNotes(p) +
         (p.ppm && p.suggestions?.ai ? primary('keepScale', 'Keep scale & review features', 'Check') : '') +
         (p.image
           ? `<div class="readPlan">${btn('ai', 'Sparkles', 'Analyze with OpenAI', 'wide ai')}
@@ -459,6 +490,8 @@ function detections(p, s) {
       (p.references?.length
         ? `<div class="evidence"><div class="captionRow">${icon('Ruler', 15)}${esc(p.source)}</div><strong>${sizeText(p)}</strong>${btn('tool:scale', '', 'Review measurements', 'link')}</div>`
         : '') +
+        reviewNotes(p) +
+        (!a.ai && p.image ? btn('ai', 'Sparkles', 'Analyze with OpenAI', 'wide ai') : '') +
         sect(
           a.ai ? 'OpenAI suggestions' : 'Suggested features',
           note(
@@ -470,8 +503,28 @@ function detections(p, s) {
             ) +
             toggle(
               'useRacks',
-              left('racks') + (left('racks') === 1 ? ' rack' : ' racks') + ' · Stocked, 9 dB',
+              left('racks') +
+                (left('racks') === 1 ? ' rack' : ' racks') +
+                ' · ' +
+                rackStyle(p.cfg).material.replace(' rack', '') +
+                ', ' +
+                rackStyle(p.cfg).loss +
+                ' dB',
             ) +
+            (a.zones?.length
+              ? toggle(
+                  'useZones',
+                  left('zones') + (left('zones') === 1 ? ' priority area' : ' priority areas'),
+                )
+              : '') +
+            (a.omit?.length
+              ? toggle(
+                  'useOmit',
+                  left('omit') +
+                    (left('omit') === 1 ? ' no-mount area' : ' no-mount areas') +
+                    ' · keep coverage',
+                )
+              : '') +
             (a.boundary ? toggle('useBoundary', 'Proposed floor boundary') : '') +
             (a.rooms?.length
               ? toggle(
@@ -511,6 +564,7 @@ function toolPanel(p, s) {
     aps: 'Place access point',
     walls: 'Draw walls',
     racks: 'Mark racks',
+    zones: 'Mark priority area',
     omit: 'Exclude area',
     outline: 'Trace boundary',
     route: 'Trace cable',
@@ -522,10 +576,13 @@ function toolPanel(p, s) {
     aps: 'Click a clear mounting location. A manually added AP is pinned when you replan.',
     walls: 'Click both ends of each wall segment.',
     racks: 'Click opposite corners of each rack row. APs and coverage samples stay out of racks.',
+    zones:
+      'Click two opposite corners. Auto-placement gives this area extra weight, while reporting coverage across the full floor.',
     omit: 'Click opposite corners to prevent AP mounts. Check below to keep measuring estimated coverage here.',
     outline:
       'Click opposite corners for a rectangle. For other shapes, click every corner in order and close the boundary.',
-    route: 'Click each bend from the room toward the AP. The final segment connects to the AP when you finish.',
+    route:
+      'Click each bend from the room toward the AP. The final segment connects to the AP when you finish.',
   }[t]
   return (
     head(title) +
@@ -600,7 +657,7 @@ function inspect(p, s) {
               row('Rise + slack', ft(p.cfg.rise + p.cfg.slack)) +
               row('Permanent link', ft(w.link) + ' / 295.3 ft', w.link > 90 ? 'over' : '') +
               row('Patch cords', ft(p.cfg.cords)) +
-              row('Full channel', ft(w.total) + ' / 328.1 ft', w.status) +
+              row('Full channel', ft(w.total) + ' / ' + ft(channelLimit(p.cfg)), w.status) +
               note(
                 w.status === 'over'
                   ? `Over by ${ft(-w.remaining)}. Move the AP, trace the pathway or add an IDF.`
@@ -630,14 +687,19 @@ function inspect(p, s) {
         note('Drag the room to recalculate distances. Traced routes keep their bends.'),
     )
   } else {
-    title = { racks: 'Rack row', omit: 'Excluded area', walls: 'Wall segment' }[k]
+    title = { zones: 'Priority area', racks: 'Rack row', omit: 'Excluded area', walls: 'Wall segment' }[k]
     body = sect(
       'Properties',
       (p.ppm
         ? k === 'walls'
           ? row('Length', ft(distance(q.a, q.b) / p.ppm))
           : row('Size', ft(q.w / p.ppm) + ' × ' + ft(q.h / p.ppm))
-        : '') + (k !== 'omit' ? materialForm(k, q.material, q.loss) : mountOption(q.mountOnly)),
+        : '') +
+        (k === 'zones'
+          ? note('This area carries extra weight during auto-placement.')
+          : k !== 'omit'
+            ? materialForm(k, q.material, q.loss)
+            : mountOption(q.mountOnly)),
     )
   }
   return head(title) + content(body) + foot(btn('delete', 'Trash2', 'Remove ' + title, 'danger wide'))

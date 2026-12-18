@@ -1,0 +1,95 @@
+import { materials, models, validOutline, distance } from './engine.mjs'
+import { checkDesign, notesOK } from './preferences.mjs'
+import { parseLength } from './dimensions.mjs'
+const range = (n, min, max) => Number.isFinite(n) && n >= min && n <= max
+export const limits = {
+  power: [0, 30],
+  client: [0, 30],
+  margin: [0, 30],
+  gain: [-10, 25],
+  target: [-90, -35],
+  height: [1, 40],
+  device: [0, 15],
+  exponent: [1.5, 5],
+  spacing: [3, 80],
+  clearance: [0, 12],
+  rackClearance: [0, 12],
+  rise: [0, 100],
+  slack: [0, 100],
+  cords: [0, 100],
+}
+export function validate(p) {
+  function assert(ok) {
+    if (!ok) throw Error('Invalid SignalPlan file. Open a saved plan or import a PDF or image.')
+  }
+  assert(
+    p?.version === 1 &&
+      typeof p.name === 'string' &&
+      p.name.length < 300 &&
+      range(p.w, 16, 20000) &&
+      range(p.h, 16, 20000) &&
+      range(p.ppm, 0, 1e6),
+  )
+  assert(
+    (p.demo === true && !p.image) ||
+      (typeof p.image === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(p.image)),
+  )
+  assert(typeof p.source === 'string' && p.source.length < 600)
+  assert(typeof p.cfg.model === 'string' && Object.hasOwn(models, p.cfg.model) && checkDesign(p.cfg))
+  if (p.instructions !== undefined) assert(notesOK(p.instructions))
+  for (const [k, [lo, hi]] of Object.entries(limits))
+    assert((k === 'gain' && p.cfg.gain == null) || range(p.cfg[k], lo, hi))
+  const point = (q) => q && range(q.x, 0, p.w + 0.01) && range(q.y, 0, p.h + 0.01)
+  const rect = (q) => point(q) && range(q.w, 0, p.w) && range(q.h, 0, p.h)
+  const barrier = (q) => range(q.loss, 0, 80) && Object.hasOwn(materials, q.material)
+  const list = (l, n, test) => assert(Array.isArray(l) && l.length <= n && l.every(test))
+  list(p.outline, 1000, point)
+  assert(validOutline(p.outline))
+  list(p.racks, 500, (q) => rect(q) && barrier(q))
+  list(p.omit, 300, rect)
+  if (p.zones !== undefined) list(p.zones, 150, rect)
+  if (p.review !== undefined) list(p.review, 8, (t) => typeof t === 'string' && t.length <= 220)
+  list(p.walls, 1000, (q) => point(q.a) && point(q.b) && barrier(q))
+  list(p.rooms, 100, (q) => point(q) && /^(MDF|IDF)\d+$/.test(q.id) && typeof q.id === 'string')
+  list(
+    p.aps,
+    500,
+    (q) =>
+      point(q) &&
+      Number.isSafeInteger(q.id) &&
+      q.id > 0 &&
+      (!q.room || p.rooms.some((r) => r.id === q.room)) &&
+      (!q.via || (Array.isArray(q.via) && q.via.length <= 500 && q.via.every(point))),
+  )
+  for (const arr of [p.aps, p.rooms]) assert(new Set(arr.map((q) => q.id)).size === arr.length)
+  if (p.scaleHint)
+    assert(
+      range(p.scaleHint.pxPerPoint, 0.00001, 1e6) && (!p.scaleHint.ratio || range(p.scaleHint.ratio, 1, 1e5)),
+    )
+  if (p.notice !== undefined) assert(typeof p.notice === 'string' && p.notice.length <= 600)
+  if (p.references)
+    list(
+      p.references,
+      32,
+      (r) =>
+        point(r.a) &&
+        point(r.b) &&
+        distance(r.a, r.b) > 0 &&
+        parseLength(r.label) > 0 &&
+        ['PDF', 'OCR', 'AI'].includes(r.origin),
+    )
+  if (p.dimensionLabels) list(p.dimensionLabels, 40, (t) => parseLength(t) > 0)
+  if (p.suggestions) {
+    if (p.suggestions.zones) list(p.suggestions.zones, 16, rect)
+    if (p.suggestions.omit) list(p.suggestions.omit, 16, rect)
+    list(p.suggestions.walls, 80, (q) => point(q.a) && point(q.b) && barrier(q))
+    list(p.suggestions.racks, 60, (q) => rect(q) && barrier(q))
+    if (p.suggestions.rooms) list(p.suggestions.rooms, 15, (r) => point(r) && ['MDF', 'IDF'].includes(r.kind))
+    if (p.suggestions.outline) list(p.suggestions.outline, 60, point)
+    if (p.suggestions.boundary) {
+      list(p.suggestions.boundary, 60, point)
+      assert(validOutline(p.suggestions.boundary))
+    }
+  }
+  return p
+}

@@ -43,7 +43,8 @@ export function fitBox(p, stage, zoom, pan) {
     top = slim ? 55 : 64,
     bottom = slim ? 89 : 87
   const unit =
-    1 / (zoom * Math.min(Math.max(100, width - left - right) / p.w, Math.max(100, height - top - bottom) / p.h))
+    1 /
+    (zoom * Math.min(Math.max(100, width - left - right) / p.w, Math.max(100, height - top - bottom) / p.h))
   const w = width * unit,
     h = height * unit
   const x = (p.w - w - (left - right) * unit) / 2 + pan.x,
@@ -57,7 +58,8 @@ export function svgContents(p, state, unit, paper = false) {
     isWire = view === 'cabling',
     isSignal = view === 'coverage'
   const active = (kind, i) => sel?.kind === kind && sel.index === i
-  const target = (kind, i) => (edit && !paper ? `data-kind="${kind}" data-index="${i}" class="selectable"` : '')
+  const target = (kind, i) =>
+    edit && !paper ? `data-kind="${kind}" data-index="${i}" class="selectable"` : ''
   const selectedAP = sel?.kind === 'aps',
     selectedRoom = sel?.kind === 'rooms'
   const scaled = clamp(unit * (state.compact && !paper ? 0.76 : 1), 0.1, 100)
@@ -95,6 +97,15 @@ export function svgContents(p, state, unit, paper = false) {
   const wall = (w, i, proposal = false) => `<g ${proposal ? candidate('walls', i) : target('walls', i)}>
       <path d="${line(w.a, w.b)}" stroke="transparent" stroke-width="${14 * unit}"/>
       <path d="${line(w.a, w.b)}" stroke="${proposal ? '#dc7110' : hint('walls', i) || (p.demo ? '#384f5e' : '#087f86')}" stroke-width="${active('walls', i) ? unit * 5 : p.demo ? 4 : unit * 3}" ${proposal ? 'stroke-dasharray="7 4"' : ''}/></g>`
+  const focus = (
+    r,
+    i,
+    proposal = false,
+    kind = 'zones',
+  ) => `<g ${proposal ? candidate(kind, i) : target(kind, i)}>
+    <rect ${rect(r)} fill="${proposal ? '#f59e0b' : '#624ac5'}" fill-opacity=".09" stroke="${proposal ? '#e87912' : hint('zones', i) || '#6653cc'}" stroke-width="${2 * unit}" stroke-dasharray="${unit * 6} ${unit * 3}"/>
+    <text pointer-events="none" x="${r.x + unit * 4}" y="${r.y + unit * 13}" fill="${proposal ? '#a34c00' : '#4831aa'}" font-size="${11 * unit}" font-weight="650" stroke="white" stroke-width="${2 * unit}" paint-order="stroke">${kind === 'zones' ? 'Priority' : 'No mount'}</text></g>`
+  if (view === 'drawing') html += (p.zones || []).map((r, i) => focus(r, i)).join('')
   html += p.racks.map((r, i) => rack(r, i)).join('') + p.walls.map((w, i) => wall(w, i)).join('')
   html += p.omit
     .map(
@@ -103,6 +114,8 @@ export function svgContents(p, state, unit, paper = false) {
     )
     .join('')
   if (proposals && p.suggestions) {
+    if (state.useZones) html += (p.suggestions.zones || []).map((r, i) => focus(r, i, true)).join('')
+    if (state.useOmit) html += (p.suggestions.omit || []).map((r, i) => focus(r, i, true, 'omit')).join('')
     if (state.useWalls) html += p.suggestions.walls.map((w, i) => wall(w, i, true)).join('')
     if (state.useRacks) html += p.suggestions.racks.map((r, i) => rack(r, i, true)).join('')
     if (state.useBoundary && p.suggestions.boundary)

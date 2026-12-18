@@ -1,14 +1,16 @@
-SignalPlan | OpenAI connection
+SignalPlan | Team AI
+====================
+Sign in at https://gabelebron.github.io/signalplan-wireless-pages/ with your existing planner account. Everyone sees the same projects. Only the designated administrator needs to set up AI.
 
-You can use the planner without a key. PDF measurements and text recognition run on your computer.
+Connect from Windows
+1. Keep the extracted files together. Install Node.js 22 or newer if needed.
+2. Open Start SignalPlan AI.cmd. Enter a dedicated OpenAI project key in the hidden terminal prompt. Type y to remember it encrypted for this Windows account. OPENAI_API_KEY also works.
+3. Choose Team > Team AI connection. Enter only the eight-digit pairing code. Allow local network access if prompted. Keep this window and your signed-in SignalPlan host tab open.
+4. Teammates use Import plan > Import with AI, or Design & AI > Analyze this plan. They do not need your API key, pairing code, or this download.
+5. To disconnect, choose Disconnect team helper and close the terminal. Use Forget saved key.cmd to remove the saved credential. Close any running helper to clear its memory. Revoke a compromised API key in OpenAI.
+6. If you reload the host tab, reconnect the helper. Restarting the helper generates a fresh pairing code. Only one administrator should host at a time.
 
-1. Extract both helper files to the same folder. Windows requires Node.js 22 or newer.
-2. Open Start SignalPlan AI.cmd. On other systems run node signalplan-ai.mjs from a terminal.
-3. Supply your OpenAI API key in that window only. The input is hidden. An existing OPENAI_API_KEY environment variable also works.
-4. Open https://gabelebron.github.io/signalplan-wireless-pages/ in a current desktop browser on this computer. Open a floor and choose Drawing, then Analyze with OpenAI.
-5. Enter the eight-digit code from the helper and select Connect helper. Your browser may ask to connect to the local network. The helper listens only on 127.0.0.1 port 8765.
-6. Select Analyze this plan to send the current image and its visible labels to the OpenAI API. Only share approved drawings. API usage is billed to the key's project. The image is sent with store set to false. OpenAI's API data policies still apply.
-7. Review each suggested dimension, boundary, wall, rack and closet. Check the AP model, mounting heights, service loops and actual cable paths before using any estimate. Confirm a long distance on site.
-8. Close the helper when finished. Reloading the site loses the pairing. Closing the helper clears the in-memory key.
+Privacy and usage
+This helper accepts paired requests from the planner over 127.0.0.1 port 8765. Signed-in teammates can request analysis of a shared project through your host tab. Up to 30 analyses per helper launch. Requests use GPT-6.3 Astra with original detail and send the image, preferences and floor notes to OpenAI with store set to false. API charges and the account's data policies apply. Only analyze drawings you have permission to send. Never put an API key or password in a drawing, site notes or project.
 
-The launcher uses Node's built-in modules. It does not install packages or upload any files on startup. The planner receives a temporary session token. Never share the key or pairing code. A blocked connection, company device policy or unavailable API model will leave local measurement tools available.
+The optional hosted Firebase function can take over while your PC is off. The Windows helper is unnecessary once that function is deployed, configured and enabled in Team.

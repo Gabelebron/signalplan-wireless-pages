@@ -1,18 +1,32 @@
+import { brief, rackStyle, notesOK } from './preferences.mjs'
+import { hosted, hostedRead } from './team.mjs'
+import { online, relayRead, startHost, stopHost } from './relay.mjs'
 import { distance, box, validOutline, area, inside } from './engine.mjs'
 import { parseLength, uniqueReferences, drawingMask, readDimensions } from './dimensions.mjs'
 
 const bridge = 'http://127.0.0.1:8765/'
 let session
-export const paired = () => Boolean(session)
-export const disconnect = () => {
+export const paired = () => hosted || online() || Boolean(session)
+export const disconnect = async () => {
   session = null
+  await stopHost()
 }
 export async function connect(code) {
   if (!/^\d{8}$/.test(code))
     throw Error('Enter the eight digits shown in the local helper. Never enter an API key here.')
   const result = await send('pair', code, {})
   if (!/^[0-9a-f]{64}$/.test(result.session)) throw Error('Could not pair with the helper.')
+  if (result.protocol !== 2)
+    throw Error(
+      'Your helper needs an update. Download the latest ZIP below, close the old helper and start the new one.',
+    )
   session = result.session
+  try {
+    await startHost((data, signal) => send('read', session, data, signal))
+  } catch (e) {
+    session = null
+    throw e
+  }
 }
 async function send(path, token, data, signal) {
   let res
@@ -38,12 +52,22 @@ async function send(path, token, data, signal) {
   if (!res.ok) throw Error(typeof json.error === 'string' ? json.error : 'Analysis failed.')
   return json
 }
-export async function readAI(p, signal) {
-  if (!session) throw Error('Connect the local helper first.')
-  return observations(p, await send('read', session, { image: p.image }, signal))
+export async function readAI(p, signal, revision) {
+  if (!paired()) throw Error('Connect your AI service first.')
+  const data = { image: p.image, brief: brief(p) }
+  if (!notesOK(data.brief.additionalInstructions))
+    throw Error('Remove credentials or shorten the site instructions.')
+  const timeout = AbortSignal.timeout(245000)
+  const cancel = signal ? AbortSignal.any([signal, timeout]) : timeout
+  const result = hosted
+    ? await hostedRead(data, cancel)
+    : session
+      ? await send('read', session, data, cancel)
+      : await relayRead(p, revision, cancel)
+  return observations(p, result)
 }
 
-// Decode untrusted model output into bounded drawing primitives. Persist no model text except parsed lengths.
+// Decode untrusted model output into bounded drawing primitives. Plain review notes are escaped at display time.
 export function observations(p, raw) {
   const valid = (n) => Number.isFinite(n) && n >= 0 && n <= 1000
   const point = (q) => (valid(q?.x) && valid(q?.y) ? { x: (p.w * q.x) / 1000, y: (p.h * q.y) / 1000 } : null)
@@ -92,7 +116,7 @@ export function observations(p, raw) {
       )
     )
       continue
-    suggestions.racks.push({ ...r, material: 'Stocked rack', loss: 9 })
+    suggestions.racks.push({ ...r, ...rackStyle(p.cfg) })
   }
   for (const c of list(raw?.closets, 12)) {
     const q = point(c?.position)
@@ -100,7 +124,37 @@ export function observations(p, raw) {
     if ([...p.rooms, ...suggestions.rooms].some((o) => distance(o, q) < delta * 3)) continue
     suggestions.rooms.push({ ...q, kind: c.kind })
   }
-  return { references: uniqueReferences(refs), variableScale: raw?.variableScale === true, suggestions }
+  suggestions.zones = []
+  suggestions.omit = []
+  for (const t of list(raw?.areas, 16)) {
+    const a = point(t?.a),
+      b = point(t?.b)
+    if (!a || !b || !['priority', 'no_mount'].includes(t.purpose)) continue
+    const r = box(a, b)
+    if (
+      Math.min(r.w, r.h) < 2 ||
+      r.w * r.h > p.w * p.h * 0.5 ||
+      !inside({ x: r.x + r.w / 2, y: r.y + r.h / 2 }, suggestions.boundary || p.outline)
+    )
+      continue
+    const key = t.purpose === 'priority' ? 'zones' : 'omit'
+    if (
+      [...(p[key] || []), ...suggestions[key]].some(
+        (o) => distance(r, o) < delta && Math.abs(o.w - r.w) + Math.abs(o.h - r.h) < 2 * delta,
+      )
+    )
+      continue
+    suggestions[key].push(key === 'omit' ? { ...r, mountOnly: true } : r)
+  }
+  const review = list(raw?.checks, 8)
+    .filter((t) => notesOK(t) && t.trim())
+    .map((t) => t.trim().slice(0, 220))
+  return {
+    review,
+    references: uniqueReferences(refs),
+    variableScale: raw?.variableScale === true,
+    suggestions,
+  }
 }
 
 async function recognize(source, progress, signal) {

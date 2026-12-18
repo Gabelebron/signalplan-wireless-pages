@@ -17,7 +17,7 @@ import {
   allowed,
   obstruction,
 } from './engine.mjs'
-import { openPdf, mapFile, fromShared, sharedFloors, validate, scan, limits } from './imports.mjs'
+import { openPdf, mapFile, validate, scan, limits } from './imports.mjs'
 import { sample } from './sample.mjs'
 import { fitBox, svgContents, heatImage, apLabel, roomLabel } from './map.mjs'
 import { panel, top, bars, esc, btn, tiny, note, head, icon, row, num, toolDefs } from './ui.mjs'
@@ -25,27 +25,43 @@ import { inFeet, fromFeet } from './units.mjs'
 import { scaleEvidence, parseLength, uniqueReferences } from './dimensions.mjs'
 import { omitDimensionLines } from './sheet.mjs'
 import { paired, connect, disconnect, readAI, readLocal } from './analysis.mjs'
-import { download, report, csv, save, load, list, remove } from './storage.mjs'
+import { download, report, csv } from './storage.mjs'
+import {
+  account,
+  admin,
+  sdk,
+  db,
+  path,
+  hosted,
+  hostedRead,
+  setHosted,
+  listen,
+  login,
+  signOut,
+  watch,
+} from './team.mjs'
+import { hosting, observeHost } from './relay.mjs'
+import { designForm, designChanged, designHelper, readDesign, connectionPanel } from './design.mjs'
+import { savedPreferences, applyDesign, rackStyle } from './preferences.mjs'
+import { sharedList, sharedRead, sharedWrite, previousDrafts, seedLegacy, watchList } from './projects.mjs'
 
 const $ = (key) => document.getElementById(key)
 const map = $('map'),
   stage = $('stage'),
   modal = $('modal'),
   side = $('panel')
-const lastKey = 'signalplan.studio.active'
-const original = 'https://gabelebron.github.io/signalplan-wireless-pages/shared.html'
+let importingDesign,
+  requestedAnalysis,
+  previous = []
 let p,
   frame,
   drag,
   history = [],
   future = [],
   preview,
-  shared,
-  pendingCatalog,
   pdf,
   file,
-  notifyId,
-  serial = 0
+  notifyId
 const s = {
   view: 'coverage',
   tool: 'select',
@@ -59,7 +75,7 @@ const s = {
   unit: 'ft',
   known: '',
   showPins: true,
-  saved: 'Local draft',
+  saved: 'Shared',
   proposals: false,
   useWalls: true,
   useRacks: true,
@@ -75,6 +91,7 @@ function dialog(title, html) {
   modal.innerHTML =
     head(title, false, tiny('close', 'X', 'Close')) + '<div class="modalBody">' + html + '</div>'
   if (!modal.open) modal.showModal()
+  modal.scrollTop = 0
 }
 const menu = (act, ico, title, subtitle) =>
   btn(
@@ -91,31 +108,79 @@ const fail = (e) =>
 function busy(text) {
   dialog(text, '<div class="loader"></div>')
 }
-function rememberPlan(slug) {
+let revision = 0,
+  pendingWrite = null,
+  writing,
+  failure,
+  unsubscribeList,
+  plans = [],
+  loadGeneration = 0,
+  switching = false
+function rememberPlan() {
   const url = new URL(location.href)
-  if (slug) url.searchParams.set('project', slug)
+  if (p && revision) url.searchParams.set('project', p.key)
   else url.searchParams.delete('project')
-  if (url.href !== location.href && location.protocol !== 'file:') window.history.replaceState(null, '', url)
-  localStorage.setItem(lastKey, slug ? 'shared/' + slug : p.key)
+  window.history.replaceState(null, '', url)
 }
-async function persist() {
-  const current = ++serial
-  const wasOriginal = s.original
-  s.original = null
-  s.saved = 'Saving…'
-  try {
-    rememberPlan()
-    await save(p)
-    if (current !== serial) return
-    s.saved = 'Saved locally'
-    if (wasOriginal) notify('Saved a local draft. The shared original is unchanged.')
-  } catch {
-    if (current !== serial) return
-    s.saved = 'Unsaved · Export'
-    notify('Storage unavailable. Export a project file to keep your changes.')
+function updateStatus(status) {
+  s.saved = status
+  if (p && account) $('top').innerHTML = top(p, s)
+}
+function persist() {
+  if (!p || !account) return
+  pendingWrite = structuredClone(p)
+  if (!failure) drain()
+}
+function drain() {
+  if (writing || !pendingWrite || !account) return writing
+  updateStatus('Saving to team…')
+  const snapshot = pendingWrite
+  pendingWrite = null
+  writing = sharedWrite(snapshot, revision)
+    .then((n) => {
+      if (p?.key !== snapshot.key) return
+      revision = n
+      rememberPlan()
+      if (!pendingWrite) updateStatus('Shared · Saved')
+    })
+    .catch((e) => {
+      pendingWrite ??= snapshot
+      failure = e
+      updateStatus('Save failed')
+      if (!modal.open) saveProblem()
+      else notify('Not saved. Click Save failed to resolve it.')
+    })
+    .finally(() => {
+      writing = null
+      if (pendingWrite && !failure) drain()
+    })
+  return writing
+}
+async function flushed() {
+  while (writing) await writing
+  if (failure) {
+    saveProblem()
+    return false
   }
-  $('top').innerHTML = top(p, s)
+  return !pendingWrite
 }
+function saveProblem() {
+  dialog(
+    'Shared save stopped',
+    note(esc(failure?.message || 'Waiting for the connection.'), 'warn') +
+      '<p>Changes are still in this tab. Keep it open until your work is saved.</p>' +
+      btn('retrySave', 'RotateCcw', 'Retry save', 'wide') +
+      btn('saveCopy', 'Folder', 'Save as a new shared project', 'wide primary') +
+      (revision ? btn('confirmReload', '', 'Reload team version', 'wide') : '') +
+      btn('json', 'Download', 'Export recovery file', 'wide'),
+  )
+}
+window.addEventListener('beforeunload', (e) => {
+  if (writing || pendingWrite) {
+    e.preventDefault()
+    e.returnValue = ''
+  }
+})
 function reset() {
   s.refIndex = null
   s.readNote = ''
@@ -151,10 +216,11 @@ function fitPlan(showScale = false) {
   const newBox = fitBox(p, stage, s.zoom, s.pan)
   s.pan = { x: b.x + b.w / 2 - p.w / 2, y: b.y + b.h / 2 - p.h / 2 + 8 * newBox.unit }
 }
-function openPlan(plan, fresh = false, slug = null, rememberSelection = true) {
-  serial++
-  s.original = slug
+function openPlan(plan, fresh = false, version = 0) {
+  revision = version
+  failure = null
   p = plan
+  p.zones ??= []
   reset()
   fitPlan(!p.ppm)
   history = []
@@ -166,12 +232,9 @@ function openPlan(plan, fresh = false, slug = null, rememberSelection = true) {
     s.view = 'drawing'
     s.tool = 'scale'
   } else if (fresh && p.source?.startsWith('PDF dimensions') && p.suggestions) afterScale()
-  s.saved = slug ? 'Shared original' : fresh ? 'Saving…' : p.demo ? 'Local sample' : 'Saved locally'
+  s.saved = fresh ? 'Saving to team…' : version ? 'Shared · Saved' : 'New shared project'
   if (fresh) persist()
-  else if (rememberSelection)
-    try {
-      rememberPlan(slug)
-    } catch {}
+  else rememberPlan()
   modal.close()
   document.querySelector('main').inert = false
   side.classList.add('animate')
@@ -223,6 +286,7 @@ function paint() {
     outline: 'Click corners · Select the first point to close',
     walls: s.pending.length ? 'Click the wall end' : 'Click the start of a wall',
     racks: s.pending.length ? 'Click the opposite corner' : 'Click one corner of a rack',
+    zones: s.pending.length ? 'Click the opposite corner' : 'Click one corner of the priority area',
     omit: s.pending.length ? 'Click the opposite corner' : 'Click one corner of the exclusion',
     aps: 'Click a mounting location',
     MDF: 'Click the MDF location',
@@ -254,11 +318,11 @@ function setTool(id) {
   s.tool = id
   if (id === 'scale') fitPlan(true)
   s.mountOnly = false
-  if (['racks', 'omit', 'walls', 'outline', 'scale'].includes(id)) s.view = 'drawing'
+  if (['racks', 'zones', 'omit', 'walls', 'outline', 'scale'].includes(id)) s.view = 'drawing'
   if (['MDF', 'IDF'].includes(id)) s.view = 'cabling'
   if (id === 'aps') s.view = 'coverage'
   if (id === 'walls' || id === 'racks') {
-    s.material = id === 'walls' ? 'Drywall' : 'Stocked rack'
+    s.material = id === 'walls' ? 'Drywall' : rackStyle(p.cfg).material
     s.loss = materials[s.material]
   }
   render()
@@ -275,6 +339,8 @@ function suggestions() {
   s.useWalls = p.walls.length === 0 && p.suggestions.walls.length <= 32
   s.useRacks = p.racks.length === 0
   s.useRooms = !!p.suggestions.rooms?.length && !p.rooms.length
+  s.useZones = !!p.suggestions.zones?.length
+  s.useOmit = !!p.suggestions.omit?.length
   s.useBoundary = !!p.suggestions.boundary
 }
 function afterScale() {
@@ -283,6 +349,8 @@ function afterScale() {
     p.suggestions &&
     (p.suggestions.walls.length ||
       p.suggestions.racks.length ||
+      p.suggestions.zones?.length ||
+      p.suggestions.omit?.length ||
       p.suggestions.rooms?.length ||
       p.suggestions.boundary)
   ) {
@@ -350,7 +418,7 @@ function addPoint(q) {
   if (t === 'outline' && arr.length >= 3 && distance(q, a) < 12 * frame.unit) return finish()
   if (t === 'scale' && arr.length === 2) s.pending = []
   if (s.pending.length && distance(q, s.pending.at(-1)) < 1.5 * frame.unit) return
-  if (['walls', 'racks', 'omit'].includes(t) && a) {
+  if (['walls', 'racks', 'zones', 'omit'].includes(t) && a) {
     const r = box(a, q)
     if (t !== 'walls' && Math.min(r.w, r.h) < 1 * frame.unit) return notify('Choose two opposite corners.')
     const mat = { material: s.material, loss: s.loss }
@@ -358,9 +426,11 @@ function addPoint(q) {
       p[t].push(
         t === 'walls'
           ? { a, b: q, ...mat }
-          : t === 'omit'
-            ? { ...r, mountOnly: s.mountOnly }
-            : { ...r, ...mat },
+          : t === 'zones'
+            ? r
+            : t === 'omit'
+              ? { ...r, mountOnly: s.mountOnly }
+              : { ...r, ...mat },
       )
       s.pending = []
     })
@@ -417,6 +487,24 @@ async function autoPlan() {
         (before ? percent(before.primary, before.n) + ' → ' : '') +
           (stats ? percent(stats.primary, stats.n) : '—'),
       ) +
+      (stats
+        ? row(
+            'Two APs at target',
+            (before ? percent(before.secondary, before.n) + ' → ' : '') + percent(stats.secondary, stats.n),
+          ) +
+          (stats.focusTotal
+            ? row(
+                'Priority areas · ' + (p.cfg.redundancy === 'dual' ? '2+ APs' : '1+ AP'),
+                percent(stats.focusCount, stats.focusTotal),
+              )
+            : '')
+        : '') +
+      (p.cfg.redundancy === 'dual' && stats && stats.secondary < stats.n
+        ? note('Some areas still lack a second AP at target. Review spacing, signal and cable reach.', 'warn')
+        : '') +
+      (p.cfg.priority === 'zones' && !p.zones?.length
+        ? note('No priority area is marked. Use Drawing to mark one and preview again.')
+        : '') +
       row('Gap samples', (before ? before.gaps + ' → ' : '') + (stats ? stats.gaps : '—')) +
       (lengths.length
         ? row('Longest estimated channel', inFeet(Math.max(...lengths), 1) + ' ft') +
@@ -446,93 +534,121 @@ async function autoPlan() {
       `<div class="split">${btn('close', '', 'Keep current')}${btn('apply', 'Check', 'Apply layout', 'primary')}</div>`,
   )
 }
-async function catalog(refresh = false) {
-  if (shared && !refresh) return shared
-  pendingCatalog ??= sharedFloors().finally(() => {
-    pendingCatalog = null
-  })
-  shared = await pendingCatalog
-  return shared
+async function openShared(id, ready = false) {
+  if (!ready && !(await flushed())) return
+  const token = ++loadGeneration
+  switching = true
+  try {
+    busy('Opening shared project')
+    const item = await sharedRead(id)
+    if (token === loadGeneration && account) openPlan(item.plan, false, item.revision)
+  } finally {
+    switching = false
+  }
 }
-function openOriginal(record) {
-  if (!record) throw Error('This floor could not be found. Choose another project or refresh the list.')
-  openPlan(fromShared(record.f, record.name), false, record.slug)
-}
-function showOriginals(container, records) {
-  container.innerHTML =
-    records
-      .map((r, i) =>
+function projectRows() {
+  const target = $('projectRows')
+  if (!target) return
+  target.innerHTML =
+    plans
+      .map((r) =>
         menu(
-          'original:' + i,
+          'open:' + r.id,
           'Folder',
           esc(r.name),
-          (r.f.aps?.length || 0) +
+          esc(r.aps) +
             ' APs · ' +
-            (r.f.walls?.length || 0) +
-            ' walls' +
-            (r.slug === s.original ? ' · Open' : ''),
+            esc(r.walls) +
+            ' walls · ' +
+            new Date(r.updated).toLocaleDateString() +
+            (r.id === p?.key ? ' · Open' : ''),
         ),
       )
-      .join('') || '<p>No shared floor plans found.</p>'
+      .join('') || '<p class="muted">Import the first floor plan to start the team workspace.</p>'
 }
+const alreadyShared = (d) =>
+  plans.some(
+    (r) => r.id === d.key || (r.name === d.name && r.aps === d.aps.length && r.walls === d.walls.length),
+  )
 async function projects(refresh = false, warning = '') {
-  let all = []
-  try {
-    all = (await list()).sort((a, b) => b.updated - a.updated)
-  } catch {}
+  if (refresh) plans = await sharedList()
+  const old = previous.filter((d) => !alreadyShared(d))
   dialog(
     'Projects',
     (warning ? note(esc(warning), 'warn') : '') +
-      `<div class="stitle"><h3>Shared originals</h3>${btn('refresh', 'RotateCcw', 'Refresh', 'link')}</div>
-    <div id="originals" aria-live="polite"><p class="muted">Loading projects…</p></div>
-    <p class="muted">Editing an original creates a draft in this browser. Export a project file to keep a backup.</p>
-    <div class="split">${btn('import', 'Upload', 'Import plan', 'primary')}${btn('rename', 'Pencil', 'Rename')}</div>
-    <h3>On this device</h3>` +
-      (all
-        .map(
-          (d) =>
-            `<div class="project">${menu('open:' + d.key, 'FileImage', esc(d.name), d.aps.length + ' APs · ' + new Date(d.updated).toLocaleDateString())}${tiny('remove:' + d.key, 'Trash2', 'Remove local draft')}</div>`,
-        )
-        .join('') || '<p class="muted">Edited plans will appear here.</p>') +
-      menu('sample', 'Warehouse', 'Try the sample', 'Open a fresh distribution center') +
-      `<a class="legacy" href="${original}" target="_blank" rel="noopener">Open original shared planner ${icon('ExternalLink', 14)}</a>`,
+      '<div class="stitle"><h3>Shared with the team</h3>' +
+      btn('refresh', 'RotateCcw', 'Refresh', 'link') +
+      '</div>' +
+      '<div id="projectRows" aria-live="polite"></div>' +
+      '<p class="muted">Every signed-in teammate can open and edit these projects. Changes save automatically.</p>' +
+      '<div class="split">' +
+      btn('import', 'Upload', 'Import plan', 'primary') +
+      (p && revision ? btn('rename', 'Pencil', 'Rename') : btn('team', 'Network', 'Team')) +
+      '</div>' +
+      (old.length
+        ? '<details class="oldPlans" open><summary>Bring previous work into the team</summary><p>Found ' +
+          old.length +
+          ' projects saved by the old version of this browser. They will be visible to everyone on this team.</p>' +
+          old
+            .map((q) =>
+              menu(
+                'migrate:' + q.key,
+                'FolderInput',
+                esc(q.name),
+                'Share with team · ' + q.aps.length + ' APs',
+              ),
+            )
+            .join('') +
+          btn('migrateAll', 'Upload', 'Share all previous projects', 'wide') +
+          '</details>'
+        : '') +
+      (!plans.length ? btn('sample', 'Warehouse', 'Create shared sample', 'wide') : ''),
   )
-  const container = $('originals')
-  if (warning && !shared) {
-    container.innerHTML =
-      '<p class="muted">Shared projects are unavailable. Check your connection and select Refresh.</p>'
-    return
+  projectRows()
+}
+async function migrate(id) {
+  if (!(await flushed())) return
+  busy('Sharing previous projects')
+  let first
+  for (const plan of previous) {
+    if ((id && plan.key !== id) || alreadyShared(plan)) continue
+    await sharedWrite(validate(plan))
+    first ??= plan.key
   }
-  try {
-    showOriginals(container, await catalog(refresh))
-  } catch {
-    container.innerHTML = note(
-      'Could not reach the shared workspace. Check your connection and select Refresh.',
-      'warn',
-    )
-    if (shared?.length) {
-      const cached = document.createElement('div')
-      container.append(cached)
-      showOriginals(cached, shared)
-    }
-  }
+  plans = await sharedList()
+  if (first) await openShared(first)
+  else await projects()
 }
 function importing() {
   dialog(
     'Import floor plan',
-    `<button class="dropzone" data-act="choose">${icon('ImagePlus', 32)}<strong>Choose a file or drop it here</strong><span>PDF, PNG, JPG, WebP or SignalPlan JSON</span></button>` +
+    '<button class="dropzone" data-act="choose">' +
+      icon('ImagePlus', 32) +
+      '<strong>Choose a file or drop it here</strong><span>PDF, PNG, JPG, WebP or SignalPlan JSON</span></button>' +
       note(
-        'PDF dimensions are checked on this device. For scans, use local text recognition or choose OpenAI analysis after import.',
+        'A new project will be shared with all signed-in teammates. PDF dimension checks run on this device.',
       ) +
-      menu('shared', 'FolderInput', 'Copy a shared floor', 'Open a local copy from the original workspace'),
+      (paired()
+        ? menu(
+            'importAI',
+            'Sparkles',
+            'Import with AI',
+            'Set preferences first, then analyze the selected floor with Astra',
+          )
+        : menu('ai', 'Sparkles', 'Team AI connection', 'Check availability and use GPT-6.3 Astra')) +
+      btn('projects', 'Folder', 'Back to projects', 'wide'),
   )
 }
 async function intake(f) {
-  if (!f) return
+  if (!f || !account || !p || switching || !(await flushed())) return
+  requestedAnalysis = importingDesign
+  importingDesign = null
   if (f.size > 90 * 1024 * 1024) throw Error('Choose a file under 90 MB.')
   busy('Reading floor plan')
   file = f
   if (/\.json$/i.test(f.name)) {
+    if (requestedAnalysis)
+      throw Error('Choose a PDF or image for analysis. Open editable projects with Import plan.')
     const copy = validate(JSON.parse(await f.text()))
     copy.key = crypto.randomUUID()
     return openPlan(copy, true)
@@ -557,7 +673,13 @@ async function sheet(n) {
   pdf = null
   try {
     const result = await mapFile(file, doc, n)
+    const pref = savedPreferences(limits)
+    const analysis = requestedAnalysis
+    if (analysis) analysis.apply(result)
+    else if (pref) applyDesign(result, pref, '')
+    requestedAnalysis = null
     openPlan(result, true)
+    if (analysis) return analyzePlan(true)
     if (result.references?.length)
       notify(
         result.ppm
@@ -571,23 +693,45 @@ async function sheet(n) {
 }
 let activeScan
 function aiDialog(message = '') {
-  const setup = `<p>The helper keeps your API key on this computer. Enter only its pairing code here.</p>
-   <ol><li><a href="./signalplan-ai.zip" download>Download the SignalPlan helper</a> and extract the ZIP.</li>
-   <li>Open <b>Start SignalPlan AI.cmd</b> on Windows. Enter your OpenAI API key in the helper window and leave it open. Requires Node.js 22 or newer.</li>
-   <li>Type its eight-digit code below. Allow a local connection if prompted.</li></ol>
-   <label class="field">Pairing code<input id="pairCode" type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="00000000"></label>
-   ${btn('pair', 'Check', 'Connect helper', 'primary wide')}`
+  dialog('Analyze with OpenAI', connectionPanel(p, message))
+}
+function showDesign(importing = false) {
+  dialog(importing ? 'Import with AI' : 'Design & AI', designForm(p, importing))
+  designChanged()
+}
+async function teamPanel() {
+  const msg = hosted
+    ? 'Hosted service enabled'
+    : hosting()
+      ? 'Sharing this computer’s helper'
+      : paired()
+        ? 'Team helper online'
+        : 'Offline · Local calculations available'
   dialog(
-    'Analyze with OpenAI',
-    `<div class="aiSetup">${message ? note(esc(message), 'warn') : ''}
-    ${paired() ? `<p>Local helper connected · GPT-5.4 mini</p><p>Analyze <b>${esc(p.name)}</b> for printed dimensions, the floor boundary, walls, rack rows and labeled MDFs or IDFs.</p>` : setup}
-    ${note('Analysis sends the current floor image, including visible notes, to the OpenAI API. Usage is billed to your account. Only send drawings you have permission to share.')}
-    ${paired() ? btn('readAI', 'Sparkles', 'Analyze this plan', 'wide ai') + btn('disconnect', '', 'Disconnect helper', 'wide') : ''}
-    ${btn('ocr', 'ScanSearch', 'Read labels locally instead', 'wide')}</div>`,
+    'Team workspace',
+    '<div class="aiSetup">' +
+      row('Signed in as', esc(account.email?.split('@')[0])) +
+      note('All projects and floor instructions are shared with signed-in teammates.') +
+      row('OpenAI', 'GPT-6.3 Astra') +
+      row('Service', msg) +
+      btn('ai', 'Sparkles', 'Team AI connection', 'wide') +
+      (admin
+        ? '<details><summary>Always-on AI service</summary><p>Enable only after deploying signalplanRead with the OpenAI key stored in Google Secret Manager. Everyone uses the same secured function. The Windows helper works while your host is online.</p>' +
+          btn(
+            'toggleCloud',
+            'Server',
+            hosted ? 'Use the Windows helper' : 'Check and enable cloud AI',
+            'wide',
+          ) +
+          '</details>'
+        : '') +
+      btn('signout', '', 'Sign out', 'wide') +
+      '</div>',
   )
 }
 async function analyzePlan(ai) {
   if (!p.image || activeScan) return
+  if (ai && !(await flushed())) return
   const start = p,
     controller = new AbortController()
   activeScan = controller
@@ -600,15 +744,22 @@ async function analyzePlan(ai) {
     if ($('scanStatus')) $('scanStatus').textContent = text
   }
   try {
-    const result = ai ? await readAI(p, controller.signal) : await readLocal(p, progress, controller.signal)
+    const result = ai
+      ? await readAI(p, controller.signal, revision)
+      : await readLocal(p, progress, controller.signal)
     if (!result || p !== start || controller.signal.aborted || !$('scanStatus') || !modal.open) return
     modal.close()
     const props = result.suggestions
     const geometry = !!(
       props &&
-      (props.walls.length || props.racks.length || props.rooms.length || props.boundary)
+      (props.walls.length ||
+        props.racks.length ||
+        props.rooms.length ||
+        props.zones?.length ||
+        props.omit?.length ||
+        props.boundary)
     )
-    if (!result.references.length && !geometry && !result.labels?.length) {
+    if (!result.references.length && !geometry && !result.review?.length && !result.labels?.length) {
       setTool('scale')
       s.readNote =
         'No reliable length and endpoints found. Use a marked length, a known area or a clearer crop.'
@@ -632,14 +783,16 @@ async function analyzePlan(ai) {
         ]),
       ].slice(0, 40)
       if (result.variableScale) p.variableScale = true
+      if (ai) p.review = result.review || []
       if (geometry) {
         if (!props.walls.length && p.suggestions?.walls) props.walls = p.suggestions.walls
         if (!props.racks.length && p.suggestions?.racks) props.racks = p.suggestions.racks
         p.suggestions = props
       }
       s.view = 'drawing'
-      if (p.ppm && geometry && !result.references.length) suggestions()
-      else s.tool = 'scale'
+      if (p.ppm && !result.variableScale && !result.references.length) {
+        if (geometry) suggestions()
+      } else s.tool = 'scale'
       s.readNote = result.references.length
         ? 'Select a length to inspect it. Verify the scale and review any suggested features.'
         : 'Labels could not be matched to complete dimension lines. Choose a length under Quick reference or supply a reference.'
@@ -669,7 +822,7 @@ function help() {
   <p>AP-635 and AP-565EX use published 5 GHz peak gains. AP-634 needs an external gain after cable loss. Peak gain in every direction is optimistic. This model has no 3D antenna patterns, stock database, interference or capacity simulation.</p>
   <p>Walls and racks use editable assumptions. Samples exclude racks and omitted areas. The planner tests a grid against clearance, spacing, signal and reach. It favors new coverage and lower cable lengths. An AP left pinned may violate limits.</p></details>
   <details><summary>What the cable checks mean</summary><p>Automatic routes use the nearest marked room by horizontal plus vertical map distance. The two right-angle paths have the same length. We prefer fewer obstructions. Trace bends for tray routes. Review crossings and verify both limits on site.</p></details>
-  <p class="muted">Scroll to zoom. Drag empty space to pan. Esc cancels a tool. Ctrl+Z undoes edits. Changes save on this device. Export a project file before clearing browser data.</p>
+  <p class="muted">Scroll to zoom. Drag empty space to pan. Esc cancels a tool. Ctrl+Z undoes edits. Changes save to the shared team project. Wait for Shared · Saved before closing.</p>
   <p class="muted">SignalPlan · Avantor wireless lab</p>`,
   )
 }
@@ -685,6 +838,94 @@ async function action(cmd) {
       return
     case 'ai':
       return aiDialog()
+    case 'design':
+      return showDesign()
+    case 'importAI':
+      return showDesign(true)
+    case 'loadDesign':
+    case 'forgetDesign':
+    case 'phrase':
+      return designHelper(id, arg)
+    case 'designConnection':
+    case 'previewDesign':
+    case 'saveDesign':
+    case 'chooseAI':
+    case 'analyzeDesign': {
+      const design = readDesign(p)
+      if (!design) return
+      if (id === 'chooseAI') {
+        importingDesign = design
+        $('file').click()
+        return
+      }
+      if (design.changed) change(() => design.apply(p), true)
+      if (id === 'designConnection') return aiDialog()
+      if (id === 'analyzeDesign') return analyzePlan(true)
+      modal.close()
+      if (id === 'previewDesign') return autoPlan()
+      notify('Design updated. Preview APs to replan unpinned locations.')
+      return
+    }
+    case 'team':
+      return teamPanel()
+    case 'toggleCloud': {
+      if (!admin) return
+      if (!hosted) {
+        busy('Checking hosted service')
+        try {
+          await hostedRead({ check: true }, AbortSignal.timeout(12000))
+        } catch {
+          return dialog(
+            'Service not connected',
+            note(
+              'Deploy the signed-in signalplanRead function with its API secret first. You can use the team helper now.',
+              'warn',
+            ) + btn('ai', 'Sparkles', 'Team helper', 'wide'),
+          )
+        }
+      }
+      await sdk.set(path('hosted'), !hosted)
+      return teamPanel()
+    }
+    case 'signout': {
+      if (!(await flushed())) return
+      await disconnect()
+      await signOut()
+      location.replace(location.pathname)
+      return
+    }
+    case 'saveStatus':
+      if (failure) return saveProblem()
+      if (s.saved === 'New team version') return openShared(p.key)
+      return projects()
+    case 'retrySave':
+      failure = null
+      modal.close()
+      drain()
+      return
+    case 'saveCopy': {
+      if (writing) return
+      pendingWrite = null
+      failure = null
+      return openPlan({ ...p, key: crypto.randomUUID(), name: p.name.slice(0, 90) + ' · Shared copy' }, true)
+    }
+    case 'confirmReload':
+      return dialog(
+        'Discard your unsaved changes?',
+        note('This reloads the newest version saved by the team.', 'warn') +
+          btn('doReload', '', 'Reload team version', 'wide danger') +
+          btn('close', '', 'Cancel', 'wide'),
+      )
+    case 'doReload': {
+      const data = await sharedRead(p.key)
+      pendingWrite = null
+      failure = null
+      return openPlan(data.plan, false, data.revision)
+    }
+    case 'migrate':
+      return migrate(arg)
+    case 'migrateAll':
+      return migrate()
     case 'pair': {
       const code = $('pairCode').value.trim()
       busy('Connecting to this computer')
@@ -697,7 +938,7 @@ async function action(cmd) {
       return
     }
     case 'disconnect':
-      disconnect()
+      await disconnect()
       modal.close()
       return notify('Disconnected from the helper. Close its window to stop it.')
     case 'ocr':
@@ -708,7 +949,11 @@ async function action(cmd) {
       s.pending = []
       const { a, b } = p.references[s.refIndex]
       const f = fitBox(p, stage, 1, { x: 0, y: 0 })
-      s.zoom = clamp(0.48 * Math.min(f.w / (Math.abs(a.x - b.x) || 1), f.h / (Math.abs(a.y - b.y) || 1)), 1, 10)
+      s.zoom = clamp(
+        0.48 * Math.min(f.w / (Math.abs(a.x - b.x) || 1), f.h / (Math.abs(a.y - b.y) || 1)),
+        1,
+        10,
+      )
       const next = fitBox(p, stage, s.zoom, { x: 0, y: 0 })
       s.pan = { x: (a.x + b.x - next.w) / 2 - next.x, y: (a.y + b.y - next.h) / 2 - next.y }
       break
@@ -748,8 +993,6 @@ async function action(cmd) {
       return projects()
     case 'refresh':
       return projects(true)
-    case 'original':
-      return openOriginal(shared[arg])
     case 'import':
       return importing()
     case 'choose':
@@ -758,9 +1001,10 @@ async function action(cmd) {
     case 'sheet':
       return sheet(checkInput('page'))
     case 'open':
-      return openPlan(await load(arg))
+      return openShared(arg)
     case 'sample':
-      return openPlan(sample())
+      if (await flushed()) return openPlan(sample(), true)
+      return
     case 'rename':
       return dialog(
         'Rename plan',
@@ -775,30 +1019,6 @@ async function action(cmd) {
         p.name = name
       })
     }
-    case 'remove':
-      return dialog(
-        'Remove local draft?',
-        `<p>This deletes the local copy of <b>${esc((await load(arg)).name)}</b> from this browser.</p>` +
-          btn('erase:' + arg, 'Trash2', 'Remove draft', 'danger wide'),
-      )
-    case 'erase':
-      await remove(arg)
-      if (arg === p.key) openPlan(sample())
-      return projects()
-    case 'shared': {
-      busy('Reading shared floors')
-      await catalog()
-      dialog(
-        'Copy a shared floor',
-        note('Your copy will save locally. Changes won’t affect the original.') +
-          (shared
-            .map((r, i) => menu('copy:' + i, 'Folder', esc(r.name), (r.f.aps?.length || 0) + ' APs'))
-            .join('') || '<p>No uploaded floors found.</p>'),
-      )
-      return
-    }
-    case 'copy':
-      return openPlan(fromShared(shared[arg].f, shared[arg].name), true)
     case 'export':
       return dialog(
         'Export plan',
@@ -907,6 +1127,7 @@ async function action(cmd) {
         image.src = p.image
         await image.decode()
         p.suggestions = scan(image)
+        for (const r of p.suggestions.racks) Object.assign(r, rackStyle(p.cfg))
       }
       reset()
       suggestions()
@@ -918,6 +1139,14 @@ async function action(cmd) {
         if (id === 'acceptDetect') {
           if (s.useWalls) p.walls.push(...p.suggestions.walls.filter((_, i) => !s.rejected.has('walls' + i)))
           if (s.useRacks) p.racks.push(...p.suggestions.racks.filter((_, i) => !s.rejected.has('racks' + i)))
+          if (s.useZones)
+            p.zones.push(...(p.suggestions.zones || []).filter((_, i) => !s.rejected.has('zones' + i)))
+          if (s.useOmit)
+            p.omit.push(
+              ...(p.suggestions.omit || [])
+                .filter((_, i) => !s.rejected.has('omit' + i))
+                .map((r) => ({ ...r, mountOnly: true })),
+            )
           if (s.useBoundary && p.suggestions.boundary) p.outline = p.suggestions.boundary
           if (s.useRooms)
             (p.suggestions.rooms || []).forEach(({ x, y, kind }, i) => {
@@ -975,7 +1204,19 @@ document.addEventListener('click', (e) => {
     if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) modal.close()
   }
 })
+modal.addEventListener('change', (e) => {
+  if (e.target.id.startsWith('pref-')) designChanged(e.target.id.slice(5))
+})
+modal.addEventListener('input', (e) => {
+  if (e.target.id === 'siteNotes') designChanged()
+  if (e.target.id === 'teamUrl') e.target.setCustomValidity('')
+})
+$('file').addEventListener('cancel', () => {
+  importingDesign = null
+})
 modal.addEventListener('close', () => {
+  importingDesign = null
+  if (!modal.open && activeScan) activeScan.abort()
   pdf?.loadingTask.destroy()
   pdf = null
 })
@@ -1007,7 +1248,7 @@ side.addEventListener('change', (e) => {
     render(false, true)
     return
   }
-  if (['useWalls', 'useRacks', 'useRooms', 'useBoundary'].includes(key)) {
+  if (['useWalls', 'useRacks', 'useZones', 'useOmit', 'useRooms', 'useBoundary'].includes(key)) {
     s[key] = input.checked
     render(false, true)
     return
@@ -1101,7 +1342,8 @@ map.addEventListener('pointermove', (e) => {
     if (a && !(s.tool === 'scale' && s.pending.length === 2))
       $('rubber').setAttribute(
         'd',
-        ['racks', 'omit'].includes(s.tool) || (s.tool === 'scale' && ['sqft', 'sqm'].includes(s.unit))
+        ['racks', 'zones', 'omit'].includes(s.tool) ||
+          (s.tool === 'scale' && ['sqft', 'sqm'].includes(s.unit))
           ? `M${a.x} ${a.y}H${q.x}V${q.y}H${a.x}Z`
           : `M${a.x} ${a.y}L${q.x} ${q.y}`,
       )
@@ -1176,28 +1418,133 @@ map.addEventListener('animationend', (e) => {
 new ResizeObserver(() => {
   if (p) paint()
 }).observe(stage)
-async function init() {
-  const requested = new URL(location.href).searchParams.get('project')?.toLowerCase()
-  let saved, id
+let stopAccess, stopHosted
+function welcome(warning = '') {
+  $('top').innerHTML = ''
+  $('top').hidden = true
+  document.querySelector('main').inert = true
+  document.querySelector('main').hidden = true
+  modal.close()
+  $('login').hidden = false
+  $('loginWarning').textContent = warning
+  $('loginButton').disabled = false
+  $('loginButton').textContent = 'Sign in'
+}
+function endSession(warning = '') {
+  unsubscribeList?.()
+  stopHosted?.()
+  stopAccess?.()
+  disconnect().catch(() => {})
+  p = null
+  plans = []
+  previous = []
+  history = []
+  future = []
+  revision = 0
+  failure = null
+  pendingWrite = null
+  map.innerHTML = ''
+  side.innerHTML = ''
+  $('paper').innerHTML = ''
+  modal.innerHTML = ''
+  welcome(warning)
+}
+async function init(warning, user) {
+  if (!user) return endSession(warning)
+  $('loginButton').textContent = 'Opening workspace…'
   try {
-    id = localStorage.getItem(lastKey)
-    if (id && !id.startsWith('shared/')) saved = await load(id)
-  } catch {}
-  if (!requested && saved) return openPlan(saved)
-  const slug = requested || (id?.startsWith('shared/') ? id.slice(7) : '')
-  try {
-    const records = await catalog()
-    if (p) return
-    if (!records.length && !slug) return openPlan(sample())
-    const record = slug ? records.find((r) => r.slug === slug) : records.find((r) => r.active) || records[0]
-    return openOriginal(record)
-  } catch {
-    if (p) return
-    openPlan(saved || sample(), false, null, false)
-    return projects(
-      false,
-      'The requested project could not be opened. Choose a floor below or refresh the shared list.',
+    const requested = new URL(location.href).searchParams.get('project')
+    plans = await sharedList()
+    if (!plans.length) {
+      await seedLegacy()
+      plans = await sharedList()
+    }
+    if (admin) previous = await previousDrafts().catch(() => [])
+    if (user !== account) return
+    const old = previous.filter((x) => !alreadyShared(x))
+    $('login').hidden = true
+    $('top').hidden = false
+    document.querySelector('main').hidden = false
+    observeHost()
+    stopHosted = watch('hosted', setHosted)
+    if (plans.length) {
+      const rec = plans.find((r) => r.id === requested) || plans[0]
+      await openShared(rec.id, true)
+    } else {
+      openPlan(sample(), false, 0)
+      await projects()
+    }
+    if (old.length) await projects()
+    unsubscribeList = watchList(
+      (items) => {
+        plans = items
+        projectRows()
+        const r = items.find((item) => item.id === p?.key)
+        if (r && r.revision > revision && !writing && !pendingWrite && !switching) {
+          if (modal.open || s.pending.length || drag || s.selection || s.tool !== 'select') {
+            updateStatus('New team version')
+            return
+          }
+          const key = p.key
+          sharedRead(key)
+            .then((item) => {
+              if (
+                key === p?.key &&
+                !switching &&
+                !writing &&
+                !pendingWrite &&
+                !modal.open &&
+                !drag &&
+                !s.pending.length &&
+                item.revision > revision
+              ) {
+                const view = s.view,
+                  pan = s.pan,
+                  zoom = s.zoom
+                openPlan(item.plan, false, item.revision)
+                Object.assign(s, { view, pan, zoom })
+                render()
+                notify('Updated from the team.')
+              }
+            })
+            .catch(() => updateStatus('New team version'))
+        }
+      },
+      () => endSession('Workspace access changed. Please sign in again.'),
     )
+    stopAccess = watchConnectivity()
+  } catch (e) {
+    endSession('Could not open the shared workspace. ' + e.message)
   }
 }
-init().catch(fail)
+function watchConnectivity() {
+  return sdk.onValue(sdk.ref(db, '.info/connected'), (snapshot) => {
+    if (!p) return
+    if (!snapshot.val()) updateStatus('Offline · Keep open')
+    else if (!writing && !pendingWrite && revision) updateStatus('Shared · Saved')
+  })
+}
+$('signin').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const button = $('loginButton')
+  button.textContent = 'Signing in…'
+  button.disabled = true
+  $('loginWarning').textContent = ''
+  const pass = $('password').value
+  $('password').value = ''
+  try {
+    if (pass.startsWith('sk-')) throw Error('key')
+    await login($('username').value.toLowerCase().trim(), pass)
+  } catch (e) {
+    welcome(
+      e.message === 'key'
+        ? 'Use your planner password. Never enter an API key here.'
+        : e.code === 'auth/too-many-requests'
+          ? 'Too many attempts. Please wait and try again.'
+          : e.code === 'auth/network-request-failed'
+            ? 'Check your internet connection.'
+            : 'Check your planner email and password.',
+    )
+  }
+})
+listen(init).catch(() => welcome('The sign-in service is unavailable. Check your connection and reload.'))

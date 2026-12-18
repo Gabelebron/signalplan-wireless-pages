@@ -11,24 +11,69 @@
       name="description"
       content="Design a wireless floor plan, review AP coverage and estimate copper cable runs to your MDFs and IDFs."
     />
-    <link rel="stylesheet" href="./studio/studio.css?v=4" />
+    <link rel="stylesheet" href="./studio/studio.css?v=5" />
     <script type="importmap">
       {
         "imports": {
           "./assets/index-Dtf3ST1U.js": "./studio/preload.mjs",
-          "./studio/imports.mjs": "./studio/imports.mjs?v=4",
-          "./studio/map.mjs": "./studio/map.mjs?v=4",
-          "./studio/ui.mjs": "./studio/ui.mjs?v=4",
-          "./studio/sample.mjs": "./studio/sample.mjs?v=4",
-          "./studio/storage.mjs": "./studio/storage.mjs?v=4"
+          "./studio/projects.mjs": "./studio/projects.mjs?v=5",
+          "./studio/relay.mjs": "./studio/relay.mjs?v=5",
+          "./studio/schema.mjs": "./studio/schema.mjs?v=5",
+          "./studio/analysis.mjs": "./studio/analysis.mjs?v=5",
+          "./studio/engine.mjs": "./studio/engine.mjs?v=5",
+          "./studio/preferences.mjs": "./studio/preferences.mjs?v=5",
+          "./studio/design.mjs": "./studio/design.mjs?v=5",
+          "./studio/team.mjs": "./studio/team.mjs?v=5",
+          "./backend/engineering.mjs": "./backend/engineering.mjs?v=5",
+          "./studio/imports.mjs": "./studio/imports.mjs?v=5",
+          "./studio/map.mjs": "./studio/map.mjs?v=5",
+          "./studio/ui.mjs": "./studio/ui.mjs?v=5",
+          "./studio/sample.mjs": "./studio/sample.mjs?v=5",
+          "./studio/storage.mjs": "./studio/storage.mjs?v=5"
         }
       }
     </script>
-    <script type="module" src="./studio/app.mjs?v=4"></script>
+    <script type="module" src="./studio/app.mjs?v=5"></script>
   </head>
   <body>
-    <header id="top"><span class="loading" role="status">SignalPlan · Opening projects…</span></header>
-    <main inert>
+    <section id="login" aria-label="Team sign in">
+      <form id="signin">
+        <div class="signBrand">
+          <span class="mark"
+            ><svg
+              width="26"
+              height="26"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="white"
+              stroke-width="2.3"
+              stroke-linecap="round"
+            >
+              <path d="M2 9q10-9 20 0M5 13q7-6 14 0M8.5 17q3.5-3.5 7 0M12 20h.01" /></svg></span
+          >SignalPlan
+        </div>
+        <h1>Team sign-in</h1>
+        <p>Use your existing planner account to open the shared workspace.</p>
+        <label class="field"
+          >Work email or username<input
+            id="username"
+            type="text"
+            required
+            maxlength="220"
+            placeholder="name.surname"
+            autocapitalize="none"
+            autocomplete="username"
+        /></label>
+        <label class="field"
+          >Password<input id="password" type="password" required autocomplete="current-password"
+        /></label>
+        <p role="alert" id="loginWarning"></p>
+        <button type="submit" class="primary wide" id="loginButton" disabled>Connecting…</button>
+        <small>Only approved team members can view and edit projects.</small>
+      </form>
+    </section>
+    <header id="top" hidden><span class="loading" role="status">SignalPlan · Opening projects…</span></header>
+    <main hidden inert>
       <section id="stage" aria-label="Interactive floor plan">
         <svg
           id="map"
