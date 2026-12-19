@@ -34,13 +34,21 @@ export function previewDrawing(preview) {
   return `<svg id="proposalMap" role="img" aria-label="Proposed ${view} map with ${floor.aps.length} access points" viewBox="${box}" class="${marking ? 'locating' : ''}">${svg}</svg>`
 }
 
+// Avoid rounding a narrow miss up to the target in the comparison.
+function coverage(value, total) {
+  const label = percent(value, total)
+  return label === '97%' && value < Math.ceil(total * 0.97) ? '&lt;97%' : label
+}
+
 function layoutMetrics(preview) {
   const { choices, density, stats, floor } = preview
   if (!choices?.balanced?.stats || !choices?.standard?.stats)
     return `<div class="previewMetrics" aria-live="polite"><div><strong>${floor.aps.length}</strong>Proposed APs</div><div><strong>${percent(stats.primary, stats.n)}</strong>Est. coverage</div></div>`
   const card = (key) => {
     const { aps, stats } = choices[key]
-    return `<div aria-current="${key === density}"><span>${layoutNames[key]}</span><strong>${aps.length} AP${aps.length === 1 ? '' : 's'}</strong>${percent(stats.primary, stats.n)} coverage</div>`
+    const check = preview.counts?.find(r => r.count === aps.length)
+    const detail = check?.samples ? `<br>${coverage(check.checked, check.samples)} fine grid` : ''
+    return `<div aria-current="${key === density}"><span>${layoutNames[key]}</span><strong>${aps.length} AP${aps.length === 1 ? '' : 's'}</strong>${coverage(stats.primary, stats.n)} coverage${detail}</div>`
   }
   return `<div class="layoutMetrics" aria-live="polite" role="group" aria-label="Estimated coverage by layout">${card('balanced')}${card('standard')}</div>`
 }
@@ -49,28 +57,42 @@ function countComparison({ counts, choices, floor, minSecondary }, original) {
   if (!counts?.length) return ''
   const recommended = choices.balanced.aps.length
   const full = choices.standard.aps.length
-  const below = choices.standard.stats.primary < choices.standard.stats.n * 0.97
+  const lean = counts.find(r => r.count === recommended)
+  const reference = counts.find(r => r.count === full)
+  const below = reference.primary < Math.ceil(reference.n * 0.97)
+  const fineMiss = reference.checked < Math.ceil(reference.samples * 0.97)
+  const missed = below || fineMiss
+  const change = (key) => {
+    const points = (reference[key] - lean[key]) * 100 / reference.n
+    if (!points) return 'no change'
+    return (points > 0 ? '+' : '−') + (Math.abs(points) < 0.1 ? '&lt;0.1' : Math.abs(points).toFixed(1)) + ' pp'
+  }
+  const extra = full - recommended
+  const delta = extra ? note(`With ${extra} more AP${extra === 1 ? '' : 's'}, coverage shows ${change('primary')} and overlap shows ${change('secondary')}.`) : ''
+  const warning = below
+    ? 'Full Coverage is below 97%. Check the gaps before applying. Smaller layouts must keep every covered point.'
+    : fineMiss ? 'The fine grid falls short of 97%. Review the gaps before applying.' : ''
   const saved = original.aps.length - recommended
   const summary = saved > 0 ? saved + ' fewer than saved' : counts.length + (counts.length === 1 ? ' option' : ' options')
   const rows = counts.map((r) => {
     const chosen = r.count === recommended
-    const status = r.reason || (chosen ? (below ? 'Best fit' : 'Standard') : r.count === full ? 'Full' : 'Pass')
-    return `<tr${chosen ? ' class="recommended"' : ''}><th scope="row">${r.count}</th><td>${percent(r.primary, r.n)}</td><td>${percent(r.secondary, r.n)}</td><td>${esc(status)}</td></tr>`
+    const status = r.reason || (chosen ? (missed ? 'Best fit' : 'Standard') : r.count === full ? 'Full' : missed ? 'Below goal' : 'Pass')
+    return `<tr${chosen ? ' class="recommended"' : ''}><th scope="row">${r.count}</th><td>${coverage(r.primary, r.n)}</td><td>${coverage(r.checked, r.samples)}</td><td>${percent(r.secondary, r.n)}</td><td>${esc(status)}</td></tr>`
   }).join('')
   const overlap = percent(minSecondary, choices.standard.stats.n)
   const rule = floor.cfg.redundancy === 'dual'
     ? 'Keep each first and second signal provided by Full Coverage.'
     : (below ? '' : 'Keep at least 97% coverage, within 2 percentage points of Full Coverage. ') +
       'Protect priority locations and keep at least ' + overlap + ' overlap.'
-  return `${below ? note('Full Coverage is below 97%. Check the gaps before applying. Smaller layouts must keep every covered point.', 'warn') : ''}
+  return `${warning ? note(warning, 'warn') : ''}${delta}
     <details class="countComparison">
       <summary>Compare AP counts · ${summary}</summary>
       <p>Avantor Standard uses the fewest APs found within the limits. ${rule}</p>
       <table aria-label="Estimated coverage by AP count">
-        <thead><tr><th scope="col">APs</th><th scope="col">1+ AP</th><th scope="col">2+ APs</th><th scope="col">Check</th></tr></thead>
+        <thead><tr><th scope="col">APs</th><th scope="col">1+ AP</th><th scope="col">Fine</th><th scope="col">2+ APs</th><th scope="col">Check</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
-      <p>Coverage (1+) and overlap (2+) use the same ${floor.cfg.target} dBm target. The check names the first limit missed. Percentages are rounded.</p>
+      <p>Coverage (1+) and overlap (2+) use the same ${floor.cfg.target} dBm target. Fine checks 1+ coverage at ${reference.samples.toLocaleString('en-US')} points to catch gaps between map samples. Both grids must reach 97%. Changes are in percentage points (pp).</p>
     </details>`
 }
 

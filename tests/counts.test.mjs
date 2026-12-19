@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { makePlan } from '../studio/imports.mjs'
-import { survey, checkAll, cable, equipment, percent } from '../studio/engine.mjs'
+import { survey, checkAll, cable, equipment, percent, optimize } from '../studio/engine.mjs'
 import { calculateLayout, selectDensity, editProposal } from '../studio/planning.mjs'
 import { layoutReview } from '../studio/preview.mjs'
 import { fromFeet, inFeet } from '../studio/units.mjs'
@@ -22,6 +22,9 @@ function verify(p) {
     const plan = { ...p, aps: choice.aps }
     const expected = survey(plan)
     const row = counts.find((r) => r.count === choice.aps.length)
+    const fine = survey(plan, 180)
+    assert.equal(row.samples, fine.n)
+    assert.equal(row.checked, fine.primary)
     assert.equal(row.reason, '')
     for (const field of ['n', 'primary', 'secondary', 'focusCount', 'focusTotal']) {
       assert.equal(row[field], expected[field])
@@ -34,6 +37,8 @@ function verify(p) {
   }
   const full = standard.stats
   const lean = balanced.stats
+  assert.ok(counts.find(r => r.count === balanced.aps.length).checked >=
+    Math.min(counts.at(-1).checked, Math.ceil(counts.at(-1).samples * 0.97)))
   assert.ok(lean.primary >= Math.min(full.primary, Math.ceil(full.n * 0.97)))
   assert.ok(full.primary - lean.primary <= full.n * Math.min(0.02, 0.005 * (standard.aps.length - balanced.aps.length)))
   assert.ok(full.secondary - lean.secondary <= Math.min(0.15 * full.n, 0.2 * full.secondary))
@@ -119,4 +124,46 @@ test('insufficient cable reach is disclosed and cannot justify new gaps', () => 
   const r = verify(p)
   assert.ok(r.stats.primary < 0.97 * r.stats.n)
   assert.match(layoutReview(p, { ...r, view: 'coverage', extraRooms: [] }), /Full Coverage is below 97%/)
+})
+
+test('cross-aisles between banks of short stocked racks recover on both grids before trimming', () => {
+  const p = makePlan('Picking', 900, 520)
+  p.ppm = 10
+  p.cfg.heights = { warehouse: fromFeet(30), office: fromFeet(10), rack: 'auto', extra: 0 }
+  p.spaces = [{ x: 0, y: 0, w: p.w, h: p.h, kind: 'warehouse' }]
+  for (let i = 0; i < 10; i++) for (const x of [83, 235])
+    p.racks.push({ x, y: 83 + 25 * i, w: 128, h: 16, material: 'Stocked rack', loss: 9 })
+  const seed = { ...p, aps: optimize(p).aps }
+  const initial = survey(seed)
+  assert.ok(initial.primary < initial.n * 0.97)
+  const result = verify(p)
+  assert.ok(result.floor.aps.length < seed.aps.length)
+  const best = result.counts.find(r => !r.reason)
+  assert.ok(best.primary >= Math.ceil(0.97 * initial.n))
+  assert.ok(best.checked >= Math.ceil(0.97 * best.samples))
+  assert.equal(initial.n, best.n)
+  assert.deepEqual(result.floor.racks, p.racks)
+  assert.equal(result.floor.cfg.heights.warehouse, fromFeet(30))
+  assert.ok(result.counts.some(r => r.reason === 'Fine grid' && r.primary >= 0.97 * r.n))
+  const html = layoutReview(p, { ...result, view: 'coverage', extraRooms: [] })
+  assert.match(html, /fine grid/)
+  assert.match(html, /overlap/)
+})
+
+test('equal primary coverage explains the overlap delta and flags a fine-grid near miss', () => {
+  const p = makePlan('Small room', 90, 80)
+  p.ppm = 10
+  const layout = calculateLayout(p)
+  const stats = { ...layout.stats, primary: 980, secondary: 520, n: 1000 }
+  const full = { ...stats, secondary: 610 }
+  const choices = {
+    balanced: { aps: [{}], stats },
+    standard: { aps: [{}, {}], stats: full },
+  }
+  const counts = [stats, full].map((s, i) => ({ ...s, count: i + 1, samples: 10000, checked: 9699 }))
+  const html = layoutReview(p, { ...layout, choices, counts, view: 'coverage', extraRooms: [] })
+  assert.match(html, /no change/)
+  assert.match(html, /\+9\.0 pp/)
+  assert.match(html, /&lt;97% fine grid/)
+  assert.match(html, /fine grid falls short/)
 })
