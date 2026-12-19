@@ -256,7 +256,7 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
         over && over + ' over the cable limit.',
         crossings && crossings + ' routes cross a wall or rack.',
         floors.some(d => d.rows.some(r => r.outside)) && 'Check paths outside the marked coverage boundary.',
-        unchecked && 'Only scaled runs with an equipment room appear on the route sheets.',
+        unchecked && 'Add a scale and an equipment room to show all cable paths.',
       ].filter(Boolean)
       info.innerHTML = '<div class="handoffFacts"><b>' + count + (count === 1 ? ' AP' : ' APs') +
         '</b><span>' + mdfs + (mdfs === 1 ? ' MDF' : ' MDFs') + (idfs ? ' · ' + idfs + (idfs === 1 ? ' IDF' : ' IDFs') : '') + '</span><span>' +
@@ -294,7 +294,7 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
         return '<option value="' + n + '">' + n + ' / ' + pdf.numPages + ' · ' + esc(name) + '</option>'
       }).join('')
       sections.replaceChildren()
-      for (const [kind, title] of [['guide','Standards'],['overview','Job overview'],['plan','AP map'],['routes','Suggested routes'],['record','Records']]) {
+      for (const [kind, title] of [['guide','Standards'],['overview','Job overview'],['plan','AP map'],['cabling','All paths'],['routes','By room'],['record','Records']]) {
         const index = pages.findIndex(p => p.kind === kind)
         if (index < 0) continue
         const b = document.createElement('button')

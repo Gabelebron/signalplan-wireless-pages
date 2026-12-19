@@ -124,8 +124,10 @@ export function svgContents(p, state, unit, paper = false) {
      <pattern id="hash" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M0 10L10 0" stroke="#bc4750" stroke-opacity=".33" stroke-width="2"/></pattern>
      <pattern id="rack" width="16" height="17" patternUnits="userSpaceOnUse"><path d="M0 0H16V17H0Z" stroke="#678197" stroke-width="1" fill="#c4d5df"/></pattern>
      </defs>`
-  if (p.demo) html += drawing()
-  else html += `<image width="${p.w}" height="${p.h}" href="${p.image}" preserveAspectRatio="none"/>`
+  if (!state.overlayOnly) {
+    if (p.demo) html += drawing()
+    else html += `<image width="${p.w}" height="${p.h}" href="${p.image}" preserveAspectRatio="none"/>`
+  }
   if (isSignal && s) {
     if (layer === 'gaps') {
       html += `<g clip-path="url(#inside)" fill="#fa665f" opacity=".7">${s.cells
@@ -239,7 +241,7 @@ export function svgContents(p, state, unit, paper = false) {
       <g class="pin"><rect x="-13" y="-13" width="26" height="26" rx="6" stroke="${active('rooms', i) ? '#19cbab' : 'white'}" stroke-width="2.2" fill="#182f47"/>
       <path d="M-6 -6h12v5H-6zM-6 1h12v5H-6z" fill="none" stroke="white" stroke-width="1.3" stroke-linejoin="round"/>
       <path d="M-4 -3.5h2M-4 3.5h2" stroke="#53edcc" stroke-width="1.6"/></g>
-      <text text-anchor="middle" font-size="10.5" y="${roomCaption(r)}" font-weight="800" style="paint-order:stroke;stroke:#fff;stroke-width:3px" fill="#13263c">${p.rooms.filter((m) => m.id.slice(0, 3) === r.id.slice(0, 3)).length > 1 ? roomLabel(r) : r.id.slice(0, 3)}</text></g>`,
+      <text text-anchor="middle" font-size="10.5" y="${roomCaption(r)}" font-weight="800" style="paint-order:stroke;stroke:#fff;stroke-width:3px" fill="#13263c">${state.overlayOnly || p.rooms.filter((m) => m.id.slice(0, 3) === r.id.slice(0, 3)).length > 1 ? roomLabel(r) : r.id.slice(0, 3)}</text></g>`,
       )
       .join('')
   }

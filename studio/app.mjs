@@ -1828,7 +1828,7 @@ async function action(cmd) {
     case 'export':
       return dialog(
         'Export',
-        menu('cablerPdf', 'Cable', 'Cabling handoff · PDF', 'Avantor cabling standards, AP maps, suggested routes and installation records') +
+        menu('cablerPdf', 'Cable', 'Cabling handoff · PDF', 'Avantor cabling standards, AP maps, all cable paths and lengths, and installation records') +
           menu('materialsXlsx', 'Sheet', 'AP materials · Excel', 'Printable parts, licenses, antennas, mounts and AP list') +
           menu('print', 'Printer', 'Print coverage report', 'Internal RF review only. For vendor standards, choose Cabling handoff.') +
           note('Files include floor plan details. Share only with the intended team.'),
@@ -1840,7 +1840,7 @@ async function action(cmd) {
       const plan = p
       busy('Preparing AP materials')
       const { takeoff } = await import('./takeoff.mjs')
-      const data = takeoff(plan)
+      const data = takeoff(plan, { cablingView: false })
       const bytes = (await import('./materials.mjs')).materialsXlsx(data)
       download({ name: data.title.slice(0, 140) }, 'materials.xlsx', bytes,
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')

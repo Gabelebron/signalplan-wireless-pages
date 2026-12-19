@@ -1,8 +1,9 @@
 import { PDFDocument, StandardFonts, rgb, pushGraphicsState, popGraphicsState, rectangle, clip, endPath } from './vendor/pdf-lib.mjs'
 import { models, countModel } from './takeoff.mjs'
 import { drawing } from './sample.mjs'
-import { hazlocColor } from './markers.mjs'
-import { editions, summarize, verifyGuide, routesFor, handoffPages, recordRows } from './vendor-guide.mjs'
+import { hazlocColor, markerColors } from './markers.mjs'
+import { colors as wireColors } from './map.mjs'
+import { editions, summarize, verifyGuide, routesFor, handoffPages, recordRows, cablingSheets } from './vendor-guide.mjs'
 
 const color = hex => rgb(...hex.match(/[\da-f]{2}/gi).map(v => parseInt(v, 16) / 255))
 const ink = color('#052e53'), teal = color('#006f76'), muted = color('#415e74')
@@ -55,7 +56,23 @@ export function positionTags(items, box) {
   return placed
 }
 
-export async function cablerPdf(d, logoBytes, fieldSheet = false) {
+async function renderOverlay(svg) {
+  const img = new Image()
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  await img.decode()
+  const canvas = document.createElement('canvas')
+  canvas.width = img.naturalWidth || img.width
+  canvas.height = img.naturalHeight || img.height
+  if (!canvas.width || !canvas.height) throw Error('Could not render the cabling view.')
+  try {
+    canvas.getContext('2d').drawImage(img, 0, 0)
+    return canvas.toDataURL('image/png')
+  } finally {
+    canvas.width = canvas.height = 0
+  }
+}
+
+export async function cablerPdf(d, logoBytes, fieldSheet = false, rasterize = renderOverlay) {
   const doc = await PDFDocument.create()
   doc.setTitle('Cabling plan | ' + d.title)
   doc.setCreator('SignalPlan')
@@ -169,6 +186,14 @@ export async function cablerPdf(d, logoBytes, fieldSheet = false) {
     margin, 62, 11, ink, true, 'left', W - (haz ? 405 : 70))
   if (haz) text('Confirm hazardous-area requirements before work.', W - margin, 62, 11, colors['AP-565EX'], true, 'right')
   if (fieldSheet) {
+    const all = cablingSheets(d)
+    if (all.length) {
+      const overlay = await doc.embedPng(await rasterize(d.cabling.svg))
+      for (const sheet of all) {
+        await start('Cabling  /  All paths' + sheet.part, 1)
+        drawCabling(page, d, sheet, map, overlay, { rect, text, line })
+      }
+    }
     for (const sheet of routesFor(d)) {
       await start('Suggested cable routes  /  ' + sheet.name, 1)
       drawRoutes(page, d, sheet, { rect, text, line, drawMap })
@@ -236,6 +261,77 @@ export async function cablerPdf(d, logoBytes, fieldSheet = false) {
     }
   }
   return doc.save()
+}
+
+// Keep the drawing and SVG in the same coordinate space. The legend remains
+// searchable PDF text and continues alongside the entire map on large jobs.
+function drawCabling(page, d, sheet, map, overlay, { rect, text, line }) {
+  const { x, y, unit, width:w, height:h } = d.cabling
+  const left = margin, bottom = 111, top = bottom + h, right = left + w
+  const sx = right + 18, sw = width - margin - sx
+  const pass = color(wireColors.ok), fail = color(wireColors.over)
+  const size = d.rows.length
+  const over = d.rows.filter(q => q.status === 'over').length
+  const pending = d.rows.filter(q => q.status === 'unchecked').length
+  const rooms = d.rooms.length
+  text('Suggested cable paths',left,694,16,ink,true)
+  text(size + (size === 1 ? ' AP' : ' APs') + '    /    ' + rooms +
+    (rooms === 1 ? ' equipment room' : ' equipment rooms'),left+201,694,11,muted,true)
+  const status = (x,fill,count,title) => {
+    page.drawCircle({x,y:698,size:4.5,color:fill})
+    text(count + ' ' + title,x+11,694,11,ink,true)
+  }
+  status(right-235,pass,size-over-pending,'within limits')
+  status(right-108,fail,over,'over limit')
+  rect(left,bottom,w,h,paper)
+  page.pushOperators(pushGraphicsState(), rectangle(left,bottom,w,h), clip(), endPath())
+  page.drawImage(map, {
+    x:left-x/unit, y:top-(d.h-y)/unit, width:d.w/unit, height:d.h/unit,
+  })
+  page.drawImage(overlay, { x:left, y:bottom, width:w, height:h })
+  page.pushOperators(popGraphicsState())
+  page.drawRectangle({x:left, y:bottom, width:w, height:h, borderColor:rule, borderWidth:0.9})
+
+  const ky = 86
+  page.drawLine({start:{x:left,y:ky},end:{x:left+30,y:ky},color:ink,thickness:2,dashArray:[6,3]})
+  text('Auto',left+37,ky-4,11,ink,true)
+  line(left+93,ky,left+123,ky,ink,2)
+  text('Traced',left+130,ky-4,11,ink,true)
+  text('AP rings',left+221,ky-4,11,muted,true)
+  const ring = (x,tint,label) => {
+    page.drawCircle({x,y:ky,size:6,borderWidth:2,borderColor:color(tint),color:paper})
+    text(label,x+13,ky-4,11,ink,true)
+  }
+  ring(left+291,markerColors.office,'Office')
+  ring(left+373,markerColors.warehouse,'Warehouse')
+  if (d.rows.some(q => q.model === 'AP-565EX')) ring(left+487,hazlocColor,'HazLoc')
+  text('Green and red apply to each run. Check the AP number where paths overlap.',left,61,11,muted)
+
+  text('Suggested lengths',sx,694,15,ink,true)
+  text(sheet.rows[0].id + ' – ' + sheet.rows.at(-1).id,sx+sw,694,11,muted,true,'right')
+  rect(sx,top-24,sw,24,ink)
+  const cols = [sx+9,sx+70,sx+141,sx+240,sx+sw-9]
+  for (const [i,heading] of ['AP','Room','Path','Fixed ft','Total ft'].entries())
+    text(heading,cols[i],top-16,10.5,paper,true,i>=3?'right':'left')
+  const rowHeight = Math.min(24,(h-24)/sheet.rows.length)
+  const font = Math.min(11.5,rowHeight * 0.73)
+  for (const [i,q] of sheet.rows.entries()) {
+    const by = top-24-(i+1)*rowHeight
+    const baseline = by+(rowHeight-font*0.7)/2
+    const tint = q.status === 'ok' ? pass : q.status === 'over' ? fail : muted
+    if (i%2 === 0) rect(sx,by,sw,rowHeight,pale)
+    rect(sx,by,2.5,rowHeight,tint)
+    text(q.id + (q.crossing || q.outside ? '*' : ''),cols[0],baseline,font,ink,true,'left',58)
+    text(q.room,cols[1],baseline,font,ink,false,'left',66)
+    text(q.method,cols[2],baseline,font,muted)
+    text(Number.isFinite(q.link) ? q.link.toFixed(1) : '—',cols[3],baseline,font,ink,false,'right')
+    text(Number.isFinite(q.total) ? q.total.toFixed(1) : '—',cols[4],baseline,font,tint,true,'right')
+  }
+  const end = top-24-sheet.rows.length*rowHeight
+  line(sx,end,sx+sw,end)
+  text('* Check wall, rack or boundary crossings on site.',sx,88,10.5,ink,true)
+  text('Fixed includes vertical travel and ' + d.slack + ' ft of service loop.',sx,72,10.5,muted)
+  text('Total adds ' + d.cords + ' ft of patch cords per AP.',sx,57,10.5,muted)
 }
 
 // Draw the editor's exact polylines. Only the viewport and the labels move.
@@ -372,7 +468,7 @@ export async function vendorPdf(floors, guide, logoBytes) {
   return compileHandoff(floors, guide, logoBytes)
 }
 
-export async function compileHandoff(floors, guide, logoBytes) {
+export async function compileHandoff(floors, guide, logoBytes, rasterize = renderOverlay) {
   const summary = summarize(floors)
   const edition = editions[summary.key]
   const doc = await PDFDocument.load(guide, { updateMetadata: false })
@@ -436,7 +532,7 @@ export async function compileHandoff(floors, guide, logoBytes) {
   })
   label(overview, 'Installation records', 54, 205, 14, 499, false, blue)
   label(overview, 'See pages ' + start + '–' + pageCount + (withRoutes
-    ? ' for AP locations, suggested cable routes and installation records.'
+    ? ' for AP locations, all paths and lengths, room details and installation records.'
     : ' for AP locations and records. Add scale and mark rooms to estimate cable paths.'), 54, 185, 10.5, 499)
   label(overview, 'Check cable routes and mounting surfaces on site. Record the panel, port and MAC for each AP.', 54, 167, 10, 499)
   label(overview, 'Match the numbered map to the physical AP and return the completed record to Avantor IT.', 54, 149, 10, 499)
@@ -444,7 +540,7 @@ export async function compileHandoff(floors, guide, logoBytes) {
   flags.forEach((item, i) => label(overview, item, 54, 106 - 15 * i, 10, 499, false, red))
   for (const [i, d] of floors.entries()) {
     const ref = (i + 1) + ' / ' + floors.length
-    const mapDoc = await PDFDocument.load(await cablerPdf(d, logoBytes, ref))
+    const mapDoc = await PDFDocument.load(await cablerPdf(d, logoBytes, ref, rasterize))
     const [map, ...routes] = await doc.copyPages(mapDoc, mapDoc.getPageIndices())
     doc.addPage(map)
     for (const route of routes) doc.addPage(route)

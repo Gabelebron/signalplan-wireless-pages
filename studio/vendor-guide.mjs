@@ -18,6 +18,15 @@ export const editions = {
 export const guidePath = key => 'drawings/guide-' + editions[key].digest
 
 export const recordRows = 20
+export const legendRows = 40
+export function cablingSheets(d) {
+  if (!d.rows.some(r => r.status !== 'unchecked' && r.points?.length >= 2)) return []
+  const count = Math.ceil(d.rows.length / legendRows)
+  return Array.from({length:count}, (_,i) => ({
+    rows: d.rows.slice(Math.floor(i*d.rows.length/count), Math.floor((i+1)*d.rows.length/count)),
+    part: count === 1 ? '' : ' · ' + (i+1) + '/' + count,
+  }))
+}
 // The PDF and its page picker share the same room grouping and pagination.
 // Focus each sheet on one cabinet. Split busy maps into smaller geographic groups.
 export function routesFor(d) {
@@ -55,6 +64,8 @@ export function handoffPages(floors) {
   for (const floor of floors) {
     const suffix = ' · ' + floor.title
     pages.push({ kind: 'plan', name: 'AP locations' + suffix })
+    for (const sheet of cablingSheets(floor))
+      pages.push({ kind: 'cabling', name: 'Cabling · All paths' + sheet.part + suffix })
     for (const s of routesFor(floor))
       pages.push({ kind: 'routes', name: 'Suggested routes · ' + s.name + suffix })
     for (let j = 0; j < floor.rows.length; j += recordRows)
