@@ -1,4 +1,4 @@
-import { mountProfile, rackTop } from './heights.mjs?v=22'
+import { mountProfile, rackTop } from './heights.mjs?v=28'
 import { fromFeet } from './units.mjs'
 
 // Geometry is expressed in drawing pixels. Only confirmed ppm converts it to metres.

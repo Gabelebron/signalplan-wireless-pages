@@ -1823,6 +1823,21 @@ dialog:has(.heightDialog) {
 .heightValues {
   font-variant-numeric: tabular-nums;
 }
+.rackLegend {
+  margin: 8px 0;
+  padding-left: 9px;
+  border-left: 2px solid #6fa9c5;
+  font-variant-numeric: tabular-nums;
+}
+.rackLegend p {
+  margin: 3px 0;
+  color: #415b74;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.rackLegend b {
+  color: #183a5f;
+}
 .heightValues > div {
   display: flex;
   align-items: baseline;

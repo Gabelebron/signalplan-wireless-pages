@@ -1,5 +1,6 @@
 import { validHeight, validChoice, readingKeys } from './heights.mjs'
 import { validSheetHeights } from './sheet-heights.mjs'
+import { validLegend, reviewLegend } from './rack-legend.mjs'
 import { validId } from './maps.mjs'
 import { defaults, materials, models, validOutline, distance } from './engine.mjs'
 import { checkDesign, notesOK } from './preferences.mjs'
@@ -52,7 +53,10 @@ export function validate(p) {
     rect(q) &&
     barrier(q) &&
     (q.rackHeight === undefined || validChoice(q.rackHeight, true)) &&
-    (q.readHeight === undefined || validHeight(q.readHeight, true))
+    (q.readHeight === undefined || validHeight(q.readHeight, true)) &&
+    (q.readLow === undefined || (validHeight(q.readLow, true) && q.readLow < q.readHeight))
+  if (p.rackLegend !== undefined) assert(validLegend(p.rackLegend))
+  if (p.legendScanned !== undefined) assert(typeof p.legendScanned === 'boolean')
   if (p.sheetHeights !== undefined) assert(validSheetHeights(p.sheetHeights))
   if (p.heightEvidence !== undefined) {
     const h = p.heightEvidence
@@ -132,6 +136,12 @@ export function validate(p) {
       list(p.suggestions.boundary, 60, point)
       assert(validOutline(p.suggestions.boundary))
     }
+  }
+  // Recover typed evidence on older shared and imported maps without
+  // writing to Firebase on open or changing user-entered values.
+  if (!p.rackLegend && p.review && p.analyzedAt && !p.sheetHeights?.multi) {
+    const rackLegend = reviewLegend(p.review)
+    if (rackLegend.length) p = { ...p, rackLegend }
   }
   // Older team floors and imported copies each carry their own allowance.
   // Adopt the combined five-foot standard once, preserving subsequent edits.

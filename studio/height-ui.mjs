@@ -1,5 +1,6 @@
 import { fromFeet, inFeet, ft } from './units.mjs'
-import { heightSettings, mountProfile, rackTop, printedHeight } from './heights.mjs'
+import { heightSettings, mountProfile, rackTop, printedHeight, usesRackEstimate } from './heights.mjs'
+import { mergeLegends } from './rack-legend.mjs'
 import { percent } from './engine.mjs'
 
 const areas = ['warehouse', 'office']
@@ -15,9 +16,23 @@ const descriptions = {
   officeMount: 'Office AP', officeCeiling: 'Office ceiling', rack: 'Rack',
   load: 'Load height', beam: 'Top of beam',
 }
+const legendNames = { pallet: 'Pallet racks', shelf: 'Shelf racks', tunnel: 'Forklift tunnel racks', rack: 'Racks' }
+const span = (lo, hi) => (lo && lo < hi ? inFeet(lo) + '–' : '') + feet(hi)
+export function rackNotes(p) {
+  const entries = mergeLegends(p.sheetHeights?.legend, p.rackLegend)
+  const rowRanges = new Set((p.racks || []).filter(r => r.readLow &&
+    !entries.some(e => e.high === r.readHeight && e.low === r.readLow)).map(r => span(r.readLow, r.readHeight)))
+  const lines = entries.map(e => '<p>' + legendNames[e.kind] + ' · <b>' + span(e.low, e.high) +
+    '</b>' + (e.low < e.high ? ' → ' + feet(e.high) : '') + ' · ' + e.source + '</p>')
+  for (const s of rowRanges) lines.push('<p>Row range · ' + s + ' · using upper end</p>')
+  if (!lines.length) return ''
+  if (p.sheetHeights?.multi) lines.push('<p class="heightWarn">Multiple floor plans. Check which heights apply.</p>')
+  return '<div class="rackLegend">' + lines.join('') + '</div>'
+}
 export function sheetNotes(p, expand = false) {
+  const legend = rackNotes(p)
   const sheet = p.sheetHeights
-  if (!sheet) return ''
+  if (!sheet) return legend
   const details = []
   const notes = Object.entries(sheet.groups).map(([key, g]) => {
     const label = key === 'rack' && g.upright ? 'Rack upright' : descriptions[key]
@@ -33,9 +48,9 @@ export function sheetNotes(p, expand = false) {
       (mismatch ? ' · AI read ' + feet(ai) : '') +
       (review ? ' · Check which height applies.' : '') + '</p>'
   }).join('')
-  if (!details.length) return notes
+  if (!details.length) return notes + legend
   const info = details.join('') + '<p>Reference only. Check which loads go on which beams.</p>'
-  return notes + (expand ? info : '<details><summary>Elevation details</summary>' + info + '</details>')
+  return notes + legend + (expand ? info : '<details><summary>Elevation details</summary>' + info + '</details>')
 }
 
 function heightField(k, v) {
@@ -68,14 +83,15 @@ export function heightNote(p) {
   if (found) evidence.push(found + ' marked rack ' + (found === 1 ? 'height' : 'heights'))
   return evidence.length
     ? 'Read from plan · ' + evidence.join(' · ')
-    : p.sheetHeights ? 'Review the drawing heights below.' : p.analyzedAt
+    : p.sheetHeights || p.rackLegend ? 'Review the drawing heights below.' : p.analyzedAt
       ? 'No clear height labels found. Pick heights or use “I don’t know”.'
       : 'AI will look for printed heights when you analyze this map.'
 }
 
 function rackText(profile) {
-  const { known, count, top, low } = profile.racks
+  const { known, estimated, count, top, low } = profile.racks
   if (!top) return count ? 'Unknown · full rack loss' : 'Unknown'
+  if (estimated) return feet(top) + ' max · ' + known + ' read · ' + estimated + ' estimated'
   const value = low && Math.abs(top - low) > 0.001 ? inFeet(low) + '–' + feet(top) : feet(top)
   return count ? value + ' · ' + known + '/' + count + ' rows' : value + ' typical'
 }
@@ -88,6 +104,7 @@ function status(p) {
     })
     .join('')
   return `<div class="heightValues">${details}<div><span>Racks</span><small>${rackText(profile)}</small></div></div>
+    ${profile.racks.estimated ? '<p>Unmatched rows use the tallest listed rack at ' + feet(profile.racks.legend) + '. Individual readings and overrides take priority.</p>' : ''}
     ${profile.warnings.map((s) => `<p class="heightWarn">${s}</p>`).join('')}`
 }
 
@@ -104,7 +121,7 @@ export function heightForm(p) {
     <p>${heightNote(plan)}</p>${sheetNotes(plan)}
     <div class="heightFields">${[...areas, 'rack'].map((k) => heightField(k, h[k])).join('')}</div>
     <div id="heightResult" aria-live="polite">${status(plan)}</div>
-    <p>Auto uses printed AP heights first. Otherwise it estimates 3 ft above the tallest warehouse rack, capped at the ceiling. “I don’t know” compares the same APs at different heights.</p>
+    <p>Auto uses printed AP heights first. Otherwise it estimates 3 ft above the tallest warehouse rack, capped at the ceiling. Ranges use the higher value. “I don’t know” compares the same APs at different heights.</p>
     <p>Rack height fills missing rows. Select a rack on the map to change its height or contents.</p>
     <label class="heightExtra">Extra vertical cable per AP (ft)<input id="height-extra" type="number" min="0" max="328.08" step="any" required value="${inFeet(h.extra)}"></label>
     <p>Each run includes its AP height plus this allowance for vertical detours. Loops and patch cords are counted separately.</p>
@@ -155,13 +172,14 @@ export function heightSummary(p, review = false, trials = {}) {
     <div class="heightHead"><b>${uncertain ? 'Check estimated heights' : 'AP heights'}</b><button class="link" data-act="${review ? 'editHeights' : 'designHeights'}">Edit heights</button></div>
     ${p.cfg.heights ? status(p) : `<p>Saved floor setting · ${ft(p.cfg.height)} for all APs</p>${p.sheetHeights ? '<p>Racks · ' + rackText(m) + '</p>' : ''}${m.warnings.map((s) => '<p class="heightWarn">' + s + '</p>').join('')}`}
     ${sheetNotes(p)}
-    ${uncertain && !p.sheetHeights && p.analyzedAt && !Object.keys(p.heightEvidence || {}).length && !m.racks.known ? '<p>No clear height labels found. Choose Edit heights to set your own or select “I don’t know”.</p>' : ''}
+    ${uncertain && !p.sheetHeights && !p.rackLegend && p.analyzedAt && !Object.keys(p.heightEvidence || {}).length && !m.racks.known ? '<p>No clear height labels found. Choose Edit heights to set your own or select “I don’t know”.</p>' : ''}
     ${rows ? rows + '<p>Same APs, one area changed at a time. Check the heights on site.</p>' : ''}
   </section>`
 }
 
 export function rackField(p, r) {
   const top = rackTop(p, r)
+  const estimated = usesRackEstimate(p, r)
   const group = p.sheetHeights?.groups.rack
   const fromSheet = group && !r.readHeight && !r.rackHeight && !Number.isFinite(p.cfg.heights?.rack) &&
     top && printedHeight(p, 'rack') === top && p.sheetHeights.source !== 'OCR' && !p.sheetHeights.multi
@@ -172,12 +190,14 @@ export function rackField(p, r) {
       : r.readHeight
         ? 'Plan · ' + feet(r.readHeight)
         : top
-          ? (fromSheet ? p.sheetHeights.source + ' · ' : 'Default · ') + feet(top)
+          ? (estimated ? 'Estimated · ' : fromSheet ? p.sheetHeights.source + ' · ' : 'Default · ') + feet(top)
           : 'Unknown'
   return `<label class="field">Rack height above floor<span><input type="number" id="rowHeight" min="1" max="130" step="any" value="${value}" placeholder="${hint}"><small>ft</small></span></label>
     ${r.readHeight || rackTop(p, {}) || r.rackHeight === 'unknown' ? `<label class="tick"><input type="checkbox" id="rowHeightUnknown" ${r.rackHeight === 'unknown' ? 'checked' : ''}>Height unknown for this row</label>` : ''}
     <small class="apEvidence">${value !== '' ? 'Clear to use the plan or rack default.' : top ? 'Using ' + feet(top) + '. Enter a value to override.' : 'Unknown height uses the full loss per crossing.'}</small>
-    ${group ? '<div class="apEvidence">' + sheetNotes(p) + (group.upright ? 'Check the top of stored loads.' : '') + '</div>' : ''}
+    ${estimated ? '<small class="apEvidence">No row-specific height. Using the tallest rack in the legend.</small>' : ''}
+    ${r.readLow && !r.rackHeight ? '<small class="apEvidence">Printed range · ' + span(r.readLow, r.readHeight) + '</small>' : ''}
+    ${group || p.rackLegend || p.sheetHeights?.legend ? '<div class="apEvidence">' + sheetNotes(p) + (group?.upright ? 'Check the top of stored loads.' : '') + '</div>' : ''}
     ${p.image && !top ? '<button class="link" data-act="sheetHeights">Read heights from PDF</button>' : ''}`
 }
 

@@ -1,5 +1,6 @@
 import { parseLength } from './dimensions.mjs'
 import { validHeight, readingKeys } from './heights.mjs'
+import { readRackLegend, validLegend } from './rack-legend.mjs'
 
 // Keep structured evidence from explicit height callouts. Never use a height
 // as a floor dimension or save the title block and unrelated text.
@@ -73,8 +74,9 @@ function beamPair(above, below) {
     Math.abs(x + a.width / 2 - bx - b.width / 2) < u * 0.6
 }
 
-export function readSheetHeights(items, source = 'PDF', exclude = new Set()) {
+export function readSheetHeights(items, source = 'PDF', exclude = new Set(), words = items) {
   const groups = {}
+  const legend = readRackLegend(words, source, exclude)
   const text = lines(items)
   const multi = text.filter((s) => /\b(?:floor plan|plan view|plan de planta)\b/i.test(s.text)).length > 1
   for (const [i, line] of text.entries()) {
@@ -92,9 +94,9 @@ export function readSheetHeights(items, source = 'PDF', exclude = new Set()) {
     group.typical ||= !!hit.general
     group.upright ||= !!hit.upright
   }
-  if (!Object.keys(groups).length) return
+  if (!Object.keys(groups).length && !legend.length) return
   for (const g of Object.values(groups)) g.values.sort((a, b) => a - b)
-  return { source, multi, groups }
+  return { source, multi, groups, ...(legend.length ? { legend } : {}) }
 }
 
 // Record a user's verified dimension without a file or a conversion to
@@ -112,7 +114,9 @@ export function validSheetHeights(s) {
       !s.groups?.rack?.upright || !s.groups.rack.typical || s.groups.rack.values?.length !== 1)) return false
   return !!s && ['PDF', 'OCR', 'Entered'].includes(s.source) && typeof s.multi === 'boolean' &&
     !!s.groups && typeof s.groups === 'object' && !Array.isArray(s.groups) &&
-    Object.keys(s.groups).length > 0 && Object.entries(s.groups).every(([key, g]) =>
+    (s.legend === undefined || (s.source !== 'Entered' && validLegend(s.legend) &&
+      s.legend.every(entry => entry.source === s.source))) &&
+    (Object.keys(s.groups).length > 0 || !!s.legend) && Object.entries(s.groups).every(([key, g]) =>
       [...readingKeys, 'load', 'beam'].includes(key) && g && Array.isArray(g.values) && g.values.length >= 1 &&
       g.values.length <= 12 && g.values.every((v) => validHeight(v, ['rack', 'beam', 'load'].includes(key))) &&
       Number.isInteger(g.count) && g.count >= g.values.length && g.count <= 999 &&
@@ -126,5 +130,5 @@ export function withSheetReadings(p, readings) {
   if (!prev || prev.source !== readings.source || prev.multi !== readings.multi)
     return { ...p, sheetHeights: readings }
   const groups = { ...prev.groups, ...readings.groups }
-  return { ...p, sheetHeights: { ...readings, groups } }
+  return { ...p, sheetHeights: { ...prev, ...readings, groups } }
 }

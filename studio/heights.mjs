@@ -43,21 +43,53 @@ export function printedHeight(p, key) {
   return m
 }
 
+// A rack legend describes possible heights, not a row-to-symbol mapping.
+// Use the tallest listed top for an unmatched row and identify it as an
+// estimate. Keep explicit row readings, user defaults and exclusions intact.
+export function legendTop(p) {
+  if (p.sheetHeights?.multi || p.sheetHeights?.source === 'Entered') return null
+  let top = 0, singleShelf = true
+  for (const entries of [p.sheetHeights?.legend, p.rackLegend])
+    if (entries) for (const entry of entries) {
+      if (entry.kind !== 'shelf' || entry.low !== entry.high || (top && Math.abs(top - entry.high) > 0.001))
+        singleShelf = false
+      top = Math.max(top, entry.high)
+    }
+  // An isolated low shelf class cannot establish the height of the entire
+  // warehouse. Apply it only to rows linked directly to that reading.
+  if (singleShelf) return null
+  return top || null
+}
+
+export function usesRackEstimate(p, r, high = legendTop(p)) {
+  return !!high && !r.rackHeight && !r.readHeight &&
+    (!p.cfg.heights || p.cfg.heights.rack === 'auto') &&
+    high >= (printedHeight(p, 'rack') ?? 0)
+}
+
 export function rackTop(p, r) {
   if (r.rackHeight === 'unknown') return null
   if (Number.isFinite(r.rackHeight)) return r.rackHeight
   if (Number.isFinite(r.readHeight)) return r.readHeight
   const fallback = p.cfg.heights?.rack
   if (fallback === 'unknown') return null
-  return Number.isFinite(fallback) ? fallback : (printedHeight(p, 'rack') ?? null)
+  if (Number.isFinite(fallback)) return fallback
+  return Math.max(printedHeight(p, 'rack') || 0, legendTop(p) || 0) || null
 }
 export function rackSummary(p) {
   const known = p.racks.map((r) => rackTop(p, r)).filter(Number.isFinite)
   const fallback = rackTop(p, {})
+  const high = legendTop(p)
+  const estimated = high ? p.racks.filter(r => usesRackEstimate(p, r, high)).length : 0
+  const considerLegend = high && (!p.cfg.heights || p.cfg.heights.rack === 'auto') &&
+    (!p.racks.length || p.racks.some(r => !r.rackHeight))
+  const top = known.length ? Math.max(...known) : p.racks.length ? null : fallback
   return {
-    known: known.length,
+    known: known.length - estimated,
+    estimated,
+    legend: considerLegend ? high : null,
     count: p.racks.length,
-    top: known.length ? Math.max(...known) : p.racks.length ? null : fallback,
+    top: considerLegend ? Math.max(top || 0, high) : top,
     low: known.length ? Math.min(...known) : null,
   }
 }
@@ -78,6 +110,9 @@ export function mountProfile(p) {
     if (choice === 'auto' && printed) return make(printed, 'AP height on plan')
     if (area === 'warehouse' && racks.top) {
       const suggested = Math.min(fromFeet(130), racks.top + fromFeet(3))
+      if (!racks.legend && racks.count > racks.known && suggested < fromFeet(30) &&
+          !p.racks.some(row => row.readLow && !row.rackHeight))
+        return make(Math.min(ceiling ?? Infinity, fromFeet(30)), 'Incomplete rack readings', true)
       if (ceiling && ceiling < suggested) return make(ceiling, 'Capped at ceiling', true)
       return make(suggested, suggested < racks.top + fromFeet(3) ? 'Check high racks' : 'Rack + 3 ft', true)
     }
@@ -87,6 +122,8 @@ export function mountProfile(p) {
   const warehouse = mount('warehouse'),
     office = mount('office')
   const warnings = []
+  if (warehouse.source === 'Incomplete rack readings')
+    warnings.push('Only some rows have heights. Verify the tallest rack before using the estimated AP height.')
   if (p.sheetHeights?.groups.rack?.upright)
     warnings.push('Upright height is the steel frame. Check the top of stored loads before relying on clearance.')
   if (h || p.sheetHeights?.groups.rack) {

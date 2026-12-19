@@ -129,13 +129,18 @@ export function brief(p) {
     ])
       if (Number.isFinite(c.heights[k])) data[name] = inFeet(c.heights[k])
   }
+  const notes = p.instructions || ''
+  // Ask for all printed classes even when not every row fits in the
+  // response. Keep user notes intact within the existing service limit.
+  const legend = 'Check every rack legend symbol. For each matching row use its printed height or the upper end of its range with units. Include each different height in checks as "[Type] rack legend gives [printed length or range with units]." Only use heights visible on this drawing.'
+  const combined = [notes, legend].filter(Boolean).join('\n')
   return {
     ...data,
     targetDbm: c.target,
     clientEirpDbm: c.client,
     model: useArea(c) ? 'Office AP-635 / warehouse AP-634' : c.model,
     externalGainDbi: useArea(c) || c.model === 'AP-634' ? effectiveGain(c, 'AP-634') : null,
-    additionalInstructions: p.instructions || '',
+    additionalInstructions: combined.length <= 1400 ? combined : notes,
   }
 }
 const storageKey = () => 'signalplan.designDefaults.v1.' + (account?.uid || 'guest')

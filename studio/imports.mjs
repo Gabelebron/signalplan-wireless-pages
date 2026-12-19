@@ -267,8 +267,12 @@ export async function mapFile(file, doc, pageNumber = 1, scanDetails) {
     sheet = analyzeSheet(canvas, content.items, viewport)
     // A vector caption may be paired with raster elevations. Read them
     // while the full page is available. Only the crop becomes a shared image.
-    if (sheet.frame && !sheet.sheetHeights && scanDetails)
-      sheet.sheetHeights = await scanDetails(canvas)
+    if (scanDetails && !sheet.sheetHeights?.legend && !sheet.sheetHeights?.groups.rack) {
+      const readings = await scanDetails(canvas, !sheet.frame)
+      if (readings && !sheet.sheetHeights) sheet.sheetHeights = readings
+      else if (readings?.legend && !readings.multi) sheet.rackLegend = readings.legend
+      sheet.legendScanned = readings !== undefined
+    }
     canvas = sheet.canvas
     page.cleanup()
   } else {
@@ -290,6 +294,13 @@ export async function mapFile(file, doc, pageNumber = 1, scanDetails) {
   p.image = canvas.toDataURL('image/jpeg', 0.94)
   p.scaleHint = scale
   if (sheet) applyDrawingEvidence(p, sheet)
+  if (sheet?.rackLegend) p.rackLegend = sheet.rackLegend
+  if (sheet?.legendScanned) p.legendScanned = true
+  if (!doc && scanDetails) {
+    const readings = await scanDetails(canvas, true)
+    if (readings) p.sheetHeights = readings
+    if (readings !== undefined) p.legendScanned = true
+  }
   p.suggestions = sheetFeatures(canvas, scan(canvas), p.references || [], sheet?.marks)
   if (p.suggestions.outline) p.outline = p.suggestions.outline
   return p

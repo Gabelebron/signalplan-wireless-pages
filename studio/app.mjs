@@ -42,6 +42,7 @@ import { omitDimensionLines, recheckDrawing } from './sheet.mjs'
 import { heightForm, readHeights, refreshHeights, sheetNotes, canEnterUpright, uprightForm } from './height-ui.mjs'
 import { readSheetHeights, withSheetReadings, enteredUpright } from './sheet-heights.mjs'
 import { heightSettings, mountProfile } from './heights.mjs'
+import { mergeLegends } from './rack-legend.mjs'
 import {
   applyHeightReadings,
   paired,
@@ -51,6 +52,7 @@ import {
   readLocal,
   scanSheetHeights,
   recoverAnalysis,
+  recoverRackLegend,
 } from './analysis.mjs'
 import { download, report, csv } from './storage.mjs'
 import {
@@ -208,6 +210,10 @@ function drain() {
     .then((n) => {
       if (writing !== task || owner !== account || p?.key !== snapshot.key) return
       revision = n
+      if (s.recoveredLegend && snapshot.rackLegend) {
+        s.recoveredLegend = false
+        side.querySelector('[data-act="saveRackLegend"]')?.remove()
+      }
       rememberPlan()
     })
     .catch((e) => {
@@ -314,10 +320,24 @@ function fitPlan(showScale = false) {
 async function readFloor(id, progress) {
   const item = await sharedRead(id)
   // Refinement is a view-time suggestion. Reading a project never writes it.
-  const plan = await recheckDrawing(item.plan).catch(() => item.plan)
-  return { ...item, plan: await recoverAnalysis(plan, progress).catch(() => plan) }
+  let plan = await recheckDrawing(item.plan).catch(() => item.plan)
+  plan = await recoverAnalysis(plan, progress).catch(() => plan)
+  const missing = (plan.racks.length ? plan.racks : plan.suggestions?.racks || [])
+    .some(r => !r.rackHeight && !r.readHeight)
+  const before = plan.rackLegend
+  if (missing && !plan.legendScanned && !plan.sheetHeights?.groups.rack && !plan.heightEvidence?.rack) {
+    const scan = new AbortController()
+    const timer = setTimeout(() => scan.abort(), 25000)
+    try {
+      plan = await recoverRackLegend(plan, progress, scan.signal).catch(() => plan)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  return { ...item, plan, recovered: before !== plan.rackLegend }
 }
-function openPlan(plan, fresh = false, version = 0) {
+function openPlan(plan, fresh = false, version = 0, recovered = false) {
+  s.recoveredLegend = recovered
   s.reviewFor = s.previewFor = null
   preview = null
   $('emptyWorkspace').hidden = true
@@ -606,7 +626,7 @@ function calculateInBackground(plan, signal) {
       }
     }
     try {
-      worker = new Worker(new URL('./placement-worker.mjs?v=27', import.meta.url), { type: 'module' })
+      worker = new Worker(new URL('./placement-worker.mjs?v=28', import.meta.url), { type: 'module' })
       signal.addEventListener('abort', cancel, { once: true })
       worker.onmessage = ({ data }) => finish(data.layout, data.error)
       worker.onerror = (e) => {
@@ -740,7 +760,7 @@ async function openShared(id, ready = false) {
       status.textContent = 'Checking saved analysis on this device · ' + text
     })
     if (token === loadGeneration && account) {
-      openPlan(item.plan, false, item.revision)
+      openPlan(item.plan, false, item.revision, item.recovered)
       if (pendingLayout(p)) await autoPlan().catch(fail)
     }
   } finally {
@@ -1087,12 +1107,13 @@ async function createImport(job, name) {
           importStatus(saved.length + 1 + ' of ' + entries.length + ' · ' + label + ' · ' + text, true)
       }
       status('Checking measurements on this device…')
-      const scanDetails = async (canvas) => {
+      const scanDetails = async (canvas, legendOnly = false) => {
         if (!current()) return
         job.ocr = new AbortController()
         progress.innerHTML = btn('skipScan', 'ArrowRight', 'Skip height scan', 'link')
         try {
-          return await scanSheetHeights(canvas, status, job.ocr.signal)
+          const readings = await scanSheetHeights(canvas, status, job.ocr.signal, legendOnly)
+          if (!job.ocr.signal.aborted) return readings || null
         } catch {
           // The original can be checked again from Drawing after import.
         } finally {
@@ -1148,6 +1169,8 @@ async function createImport(job, name) {
 
 function mergeMeasurements(plan, result, local) {
   if (!plan.sheetHeights && result.sheetHeights?.source === 'OCR') plan.sheetHeights = result.sheetHeights
+  else if (result.sheetHeights?.legend && !result.sheetHeights.multi && !plan.sheetHeights?.legend)
+    plan.rackLegend = mergeLegends(result.sheetHeights.legend, plan.rackLegend)
   plan.references = mergeReferences(plan.references || [], result.references)
   if (result.boundary && !plan.manualBoundary)
     plan.suggestions = { walls: [], racks: [], ...plan.suggestions, boundary: result.boundary }
@@ -1333,6 +1356,16 @@ async function analyzePlan(ai) {
         result.labels = [...scan.labels, ...(result.labels || [])]
       }
     }
+    const rows = result.suggestions?.racks?.length ? result.suggestions.racks : p.racks
+    if (ai && !p.legendScanned && !result.sheetHeights?.legend && rows.length &&
+        !p.sheetHeights?.groups.rack && !p.sheetHeights?.legend) {
+      const recovered = await recoverRackLegend(p, progress, controller.signal).catch(() => p)
+      if (p !== start || controller.signal.aborted || !$('scanStatus') || !modal.open) return
+      if (recovered.legendScanned) {
+        result.legendScanned = true
+        if (recovered.rackLegend) result.rackLegend = mergeLegends(recovered.rackLegend, result.rackLegend)
+      }
+    }
     modal.close()
     const props = result.suggestions
     if (ai && props && p.suggestions?.enclosed) {
@@ -1458,6 +1491,11 @@ async function action(cmd) {
       return aiDialog()
     case 'design':
       return showDesign()
+    case 'saveRackLegend':
+      if (!s.recoveredLegend || !p?.rackLegend || !account || switching || writing || pendingWrite || failure) return
+      persist()
+      if (await flushed()) notify('Rack readings saved. AP positions and entered heights kept.')
+      return
     case 'sheetHeights':
       if (p && !modal.open) $('heightPdf').click()
       return
@@ -1611,7 +1649,7 @@ async function action(cmd) {
       const data = await readFloor(p.key)
       pendingWrite = null
       failure = null
-      return openPlan(data.plan, false, data.revision)
+      return openPlan(data.plan, false, data.revision, data.recovered)
     }
     case 'migrate':
       return migrate(arg)
@@ -2393,7 +2431,7 @@ async function init(warning, user) {
                 const view = s.view,
                   pan = s.pan,
                   zoom = s.zoom
-                openPlan(item.plan, false, item.revision)
+                openPlan(item.plan, false, item.revision, item.recovered)
                 Object.assign(s, { view, pan, zoom })
                 render()
                 notify('Updated from the team.')

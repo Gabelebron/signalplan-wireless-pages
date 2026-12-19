@@ -50,7 +50,9 @@ Open **Design & AI** for the facility type, primary devices, AP model, warehouse
 
 **Recover heights on an older map.** Open **Drawing → Read heights from PDF**, select the original drawing, choose the page with the elevations if asked, and review the readings. Choose **Save heights**. This saves the readings to the current map and retains the crop, scale, AP positions, routes and individual overrides. The source PDF stays on the device. No new AI request or layout is required. Undo can reverse this change.
 
-Matching repeated rack labels or a typical rack height can fill missing rows. Mixed values, a single unconfirmed rack type, OCR readings and sheets with multiple detected plan captions need review. Check **Design & AI** or enter the applicable height on a row. An explicit **Height unknown** keeps the full crossing loss.
+**Mixed rack heights.** The full-sheet reader checks the legend for pallet racks, shelves and forklift tunnels. For a 24–26 ft range it keeps both values and uses 26 ft in calculations. Rows with their own readings keep them. Unmatched rows can use the tallest listed height as a labeled estimate. Check these estimates in **Design & AI**. You can enter a different height on a row or mark **Height unknown** to keep the full crossing loss. An isolated shelf reading does not establish the height of other rack types. Sheets with multiple plans still need review.
+
+On older maps where the legend is still visible, SignalPlan can recover the readings locally. Choose **Drawing → Save recovered rack heights** when offered. Opening the map alone does not write to the team project. Entered AP heights take priority over Auto.
 
 For an existing image with no rack height evidence or default, choose **Drawing → Enter upright height** to record a verified common frame height in feet and the number of matching labels. This keeps the PDF on your device and marks the value **Entered**. A legacy map retains its saved AP height and cable allowance. Choose **Edit upright height** to correct it.
 

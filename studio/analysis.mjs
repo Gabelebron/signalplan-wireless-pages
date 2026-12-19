@@ -3,6 +3,7 @@ import { hosted, hostedRead } from './team.mjs'
 import { online, relayRead, startHost, stopHost } from './relay.mjs'
 import { distance, box, inside } from './engine.mjs'
 import { readSheetHeights } from './sheet-heights.mjs'
+import { rackRange, mergeLegends, reviewLegend } from './rack-legend.mjs'
 import { validHeight, readingKeys, heightSettings } from './heights.mjs'
 import { printedRegions, regionSheet, regionLabel } from './regions.mjs'
 import { dimensionBands, numberSheet, bandAt } from './bands.mjs'
@@ -79,24 +80,29 @@ export async function readAI(p, signal, revision) {
   return observations(p, result)
 }
 
-function heightReading(label, rack = false) {
+function heightReading(label) {
   const v = parseLength(label)
-  return validHeight(v, rack) ? v : null
+  return validHeight(v) ? v : null
 }
 function heightReadings(raw) {
   const out = {}
+  const rackLegend = []
   const conflicts = new Set()
   for (const item of Array.isArray(raw?.heights) ? raw.heights.slice(0, 10) : []) {
     const key = item?.type
-    if (!readingKeys.includes(key) || conflicts.has(key)) continue
-    const v = heightReading(item.label, key === 'rack')
+    if (!readingKeys.includes(key) || (key !== 'rack' && conflicts.has(key))) continue
+    const range = key === 'rack' && rackRange(item.label)
+    const v = key === 'rack' ? range?.high : heightReading(item.label)
     if (!v) continue
+    if (range) rackLegend.push({ ...range, kind: 'rack', source: 'AI' })
+    if (conflicts.has(key)) continue
     if (out[key] && Math.abs(out[key] - v) > 0.01) {
       delete out[key]
       conflicts.add(key)
     } else out[key] = v
   }
-  return { out, conflicts }
+  const mixed = conflicts.delete('rack')
+  return { out, conflicts, rackLegend: mixed || rackLegend.some(t => t.low !== t.high) ? rackLegend : [] }
 }
 
 // Only attach a new reading to an existing footprint on a clear one-to-one match.
@@ -107,11 +113,17 @@ function sameRow(r, o) {
 }
 export function applyHeightReadings(p, result) {
   p.cfg.heights = heightSettings(p.cfg)
+  if (result.legendScanned) p.legendScanned = true
   p.heightEvidence = result.heightEvidence || {}
+  if (result.rackLegend?.length)
+    p.rackLegend = mergeLegends(p.rackLegend?.filter(t => t.source === 'OCR'), result.rackLegend)
   for (const r of p.racks) {
     const matches = (result.rackReadings || []).filter((o) => sameRow(r, o))
-    if (matches.length === 1 && p.racks.filter((o) => sameRow(matches[0], o)).length === 1)
+    if (matches.length === 1 && p.racks.filter((o) => sameRow(matches[0], o)).length === 1) {
       r.readHeight = matches[0].readHeight
+      if (matches[0].readLow) r.readLow = matches[0].readLow
+      else delete r.readLow
+    }
   }
 }
 
@@ -148,7 +160,7 @@ export function observations(p, raw) {
       continue
     suggestions.walls.push({ a, b, material: 'Drywall', loss: 3 })
   }
-  const { out: heightEvidence, conflicts } = heightReadings(raw)
+  const { out: heightEvidence, conflicts, rackLegend } = heightReadings(raw)
   const rackReadings = []
   for (const item of list(raw?.racks, 45)) {
     const [segment] = segments([item], 1)
@@ -156,9 +168,10 @@ export function observations(p, raw) {
     const { a, b } = segment
     const r = box(a, b)
     if (Math.min(r.w, r.h) < 2 || r.w * r.h > 0.25 * p.w * p.h) continue
-    const top = heightReading(item.height, true)
+    const top = rackRange(item.height)
     if (top) {
-      r.readHeight = top
+      r.readHeight = top.high
+      if (top.low !== top.high) r.readLow = top.low
       rackReadings.push(r)
     }
     if (
@@ -220,9 +233,11 @@ export function observations(p, raw) {
     review.unshift('The drawing gives conflicting heights. Check AP and rack heights before applying.')
     review.length = Math.min(8, review.length)
   }
+  const legend = mergeLegends(rackLegend, reviewLegend(review))
   return {
     review,
     heightEvidence,
+    ...(legend.length ? { rackLegend: legend } : {}),
     rackReadings,
     references: mergeReferences(refs, drawingSpans(p, spans, 'AI')),
     variableScale: raw?.variableScale === true,
@@ -230,7 +245,7 @@ export function observations(p, raw) {
   }
 }
 
-async function recognize(source, progress, signal, regions, heightLines) {
+async function recognize(source, progress, signal, regions, heightLines, heightWords, legendOnly = false) {
   const { default: OCR } = await import('./ocr/tesseract.esm.min.js')
   const asset = (file) => new URL('./studio/ocr/' + file, document.baseURI).href
   let pass,
@@ -259,9 +274,9 @@ async function recognize(source, progress, signal, regions, heightLines) {
   try {
     if (signal.aborted) return []
     await worker.setParameters({ tessedit_pageseg_mode: OCR.PSM.SPARSE_TEXT })
-    for (const rotated of regions ? [false] : [false, true]) {
+    for (const rotated of regions || legendOnly ? [false] : [false, true]) {
       if (signal.aborted) break
-      pass = regions
+      pass = legendOnly ? 'Reading rack legends' : regions
         ? 'Reading dimension lines'
         : rotated
           ? 'Step 2 of 2 · Reading vertical labels'
@@ -284,11 +299,15 @@ async function recognize(source, progress, signal, regions, heightLines) {
         for (const paragraph of block.paragraphs || [])
           for (const line of paragraph.lines || []) {
             const words = line.words || []
+            if (!rotated && heightWords)
+              for (const { text, confidence, bbox } of words)
+                heightWords.push({ str: text, confidence, bbox })
             if (heightLines && words.length && words.every((word) => word.confidence >= 65)) {
               const label = { str: words.map((word) => word.text).join(' ') }
               heightLines.push(label)
-              if (readSheetHeights([label], 'OCR')) continue
+              if (legendOnly || readSheetHeights([label], 'OCR') || /^\s*[\d.'"\s–-]+(?:ft|m|in)?\s+(?:tall|high)\b/i.test(label.str)) continue
             }
+            if (legendOnly) continue
             if (regions?.bands) {
               for (const word of words) {
                 const { x0, y0, x1, y1 } = word.bbox
@@ -338,11 +357,32 @@ async function recognize(source, progress, signal, regions, heightLines) {
   }
   return labels
 }
-export async function scanSheetHeights(canvas, progress, signal) {
-  const lines = []
-  await recognize(canvas, progress, signal, null, lines)
+export async function scanSheetHeights(canvas, progress, signal, legendOnly = false) {
+  const lines = [], words = []
+  await recognize(canvas, progress, signal, null, lines, words, legendOnly)
   if (signal.aborted) return
-  return readSheetHeights(lines, 'OCR')
+  return readSheetHeights(lines, 'OCR', new Set(), words)
+}
+
+// Legacy image-only plans may have completed the scale pass before the
+// legend was read. Work on the saved drawing locally, with no AI call or
+// shared write. A manual height always wins over recovered evidence.
+export async function recoverRackLegend(p, progress = () => {}, signal = new AbortController().signal) {
+  if (!p.image || p.planPanel || p.sheetHeights?.multi || p.sheetHeights?.legend ||
+      p.sheetHeights?.source === 'Entered' || p.rackLegend?.some(t => t.source === 'OCR') ||
+      Math.max(p.w, p.h) > 4096) return p
+  const image = new Image()
+  image.src = p.image
+  await image.decode()
+  if (signal.aborted) return p
+  const canvas = document.createElement('canvas')
+  canvas.width = p.w
+  canvas.height = p.h
+  canvas.getContext('2d').drawImage(image, 0, 0, p.w, p.h)
+  const readings = await scanSheetHeights(canvas, progress, signal, true)
+  if (signal.aborted) return p
+  if (!readings?.legend || readings.multi) return { ...p, legendScanned: true }
+  return { ...p, legendScanned: true, rackLegend: mergeLegends(readings.legend, p.rackLegend) }
 }
 async function tickMeasurements(p, pixels, factor, progress, signal) {
   const bands = dimensionBands(pixels)
@@ -414,8 +454,8 @@ export async function readLocal(p, progress, signal, bandsOnly = false) {
     }
   }
   if (signal.aborted) return null
-  const lines = []
-  const labels = await recognize(canvas, progress, signal, null, lines)
+  const lines = [], words = []
+  const labels = await recognize(canvas, progress, signal, null, lines, words)
   if (signal.aborted) return null
   const references = readDimensions(raster, labels, 'OCR')
   for (const r of references)
@@ -423,5 +463,5 @@ export async function readLocal(p, progress, signal, bandsOnly = false) {
       q.x /= factor
       q.y /= factor
     }
-  return { references, sheetHeights: readSheetHeights(lines, 'OCR'), labels: [...new Set(labels.map((t) => t.label))].slice(0, 30) }
+  return { references, sheetHeights: readSheetHeights(lines, 'OCR', new Set(), words), labels: [...new Set(labels.map((t) => t.label))].slice(0, 30) }
 }

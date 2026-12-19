@@ -1,4 +1,4 @@
-import { heightSummary, rackField, canEnterUpright } from './height-ui.mjs'
+import { heightSummary, rackField, canEnterUpright, rackNotes } from './height-ui.mjs'
 import { mapName } from './maps.mjs'
 import { icons } from './icons.mjs'
 import { teamMode } from './team.mjs'
@@ -667,6 +667,8 @@ function drawingPanel(p, s) {
           (p.image ? row('AI', esc(aiStatus(p))) : ''),
       ) +
         (p.image ? sect('Drawing heights',
+          rackNotes(p) +
+          (s.recoveredLegend ? btn('saveRackLegend', 'Check', 'Save recovered rack heights', 'primary wide') : '') +
           btn('sheetHeights', 'ScanSearch', 'Read heights from PDF', 'wide') +
           (canEnterUpright(p) ? btn('enterUpright', 'Ruler', p.sheetHeights ? 'Edit upright height' : 'Enter upright height', 'wide') : '')) : '') +
         reviewNotes(p) +
