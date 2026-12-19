@@ -70,7 +70,7 @@ test('assign by route, override by room, trace real bends, no guessed scale', ()
   close(w.direct, 50)
   close(w.path, 70)
   close(w.link, 78)
-  close(w.total, 86)
+  close(w.total, 78 + fromFeet(5))
   p.rooms.push({ x: 950, y: 400, id: 'IDF1' })
   assert.equal(cable(p, a).room.id, 'IDF1')
   a.room = 'MDF1'
@@ -267,7 +267,10 @@ test('feet and square feet in the interface, settings, and cable schedule preser
   assert.match(panel(p, { ...s, tool: 'scale', pending: [] }), /value="ft" selected/)
   const [headers, row] = schedule(p, s)
   assert.equal(row[headers.indexOf('Plan ft')], '100.00')
-  assert.equal(row[headers.indexOf('Channel ft')], '152.49')
+  assert.equal(row[headers.indexOf('Slack ft')], '9.84')
+  assert.equal(row[headers.indexOf('Link ft')], '126.25')
+  assert.equal(row[headers.indexOf('Patch ft')], '5.00')
+  assert.equal(row[headers.indexOf('Channel ft')], '131.25')
   assert.equal(row[headers.indexOf('Height (ft)')], '19.69')
   assert.equal(row[headers.indexOf('X (ft from left)')], '132.81')
   assert.deepEqual(p.cfg, before)
@@ -275,4 +278,39 @@ test('feet and square feet in the interface, settings, and cable schedule preser
   assert.equal(runLengths(fromFeet(295.27), limits).status, 'near')
   assert.equal(runLengths(fromFeet(295.28), limits).status, 'over')
   assert.equal(runLengths(90, limits).status, 'near')
+})
+
+test('all older floors adopt five feet combined without changing service loops, APs or traced routes', () => {
+  for (const cords of [8, fromFeet(12), 0]) {
+    const p = floor()
+    p.demo = true
+    p.aps = [{ id: 1, locked: true, x: 400, y: 230, room: 'MDF1', via: [{ x: 100, y: 230 }] }]
+    delete p.cfg.patchAllowanceVersion
+    p.cfg.cords = cords
+    p.cfg.slack = fromFeet(13.5)
+    p.cfg.channelLimit = 66
+    const before = structuredClone(p)
+    const old = cable(p, p.aps[0])
+    const updated = validate(p)
+    assert.deepEqual(p, before)
+    assert.deepEqual(updated, { ...before, cfg: { ...before.cfg, cords: fromFeet(5), patchAllowanceVersion: 1 } })
+    const wire = cable(updated, updated.aps[0])
+    assert.ok(wire.manual)
+    assert.equal(wire.link, old.link)
+    assert.deepEqual(wire.points, old.points)
+    close(wire.total - wire.link, fromFeet(5))
+    close(old.total - wire.total, cords - fromFeet(5))
+    if (cords === 8) {
+      assert.equal(old.status, 'over')
+      assert.notEqual(wire.status, 'over')
+    }
+    const state = { panel: 'wireFAQs', tool: 'select', wires: [wire], issues: [[]] }
+    const html = panel(updated, state)
+    assert.match(html, /id="cords"[^>]*value="5"[^>]*data-feet/)
+    assert.match(html, /id="slack"[^>]*value="13.5"[^>]*data-feet/)
+    assert.match(html, /both ends combined/)
+    assert.deepEqual(validate(JSON.parse(JSON.stringify(updated))), updated)
+    updated.cfg.cords = fromFeet(7)
+    assert.equal(validate(JSON.parse(JSON.stringify(updated))).cfg.cords, fromFeet(7))
+  }
 })

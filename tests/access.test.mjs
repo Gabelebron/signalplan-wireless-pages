@@ -93,6 +93,8 @@ test('the planner and all three report sections use the Avantor logo', () => {
     assert.equal(prints, 1)
     assert.equal(paper.innerHTML.match(/alt="Avantor"/g)?.length, 3)
     assert.match(paper.innerHTML, /Copper routes/)
+    assert.match(paper.innerHTML, /9\.8 ft loops/)
+    assert.match(paper.innerHTML, /5\.0 ft total for patch cords at both ends of each run/)
     assert.match(paper.innerHTML, /AP and cable schedule/)
   } finally {
     delete globalThis.document

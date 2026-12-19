@@ -601,10 +601,10 @@ function assumptions(p, s, cableOnly = false) {
             group([
               ...(c.heights ? [] : [['rise', 'Total vertical', 'ft']]),
               ['slack', 'Service loops', 'ft'],
-              ['cords', 'All patch cords', 'ft'],
+              ['cords', 'Patch cords total', 'ft'],
             ]) +
               note(
-                'Plan distance + vertical + loops must stay within 295.3 ft. Include all cords for the ' +
+                'Enter both ends combined per run. Plan distance + vertical + loops must stay within 295.3 ft. Include all cords for the ' +
                   ft(channelLimit(c)) +
                   ' channel check.',
               ) +
@@ -1020,7 +1020,7 @@ function inspect(p, s) {
               row(w.manual ? 'Traced route' : 'Right-angle route', ft(w.path)) +
               row('Rise + slack', ft(w.rise + p.cfg.slack)) +
               row('Permanent link', ft(w.link) + ' / 295.3 ft', w.link > 90 ? 'over' : '') +
-              row('Patch cords', ft(p.cfg.cords)) +
+              row('Patch cords total', ft(p.cfg.cords)) +
               row('Full channel', ft(w.total) + ' / ' + ft(channelLimit(p.cfg)), w.status) +
               note(
                 w.status === 'over'

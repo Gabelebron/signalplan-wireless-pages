@@ -1,7 +1,7 @@
 import { validHeight, validChoice, readingKeys } from './heights.mjs'
 import { validSheetHeights } from './sheet-heights.mjs'
 import { validId } from './maps.mjs'
-import { materials, models, validOutline, distance } from './engine.mjs'
+import { defaults, materials, models, validOutline, distance } from './engine.mjs'
 import { checkDesign, notesOK } from './preferences.mjs'
 import { parseLength } from './dimensions.mjs'
 const range = (n, min, max) => Number.isFinite(n) && n >= min && n <= max
@@ -133,5 +133,13 @@ export function validate(p) {
       assert(validOutline(p.suggestions.boundary))
     }
   }
+  // Older team floors and imported copies each carry their own allowance.
+  // Adopt the combined five-foot standard once, preserving subsequent edits.
+  // Opening a floor never writes a new revision or changes any cable route.
+  if (p.cfg.patchAllowanceVersion === undefined) {
+    const { cords, patchAllowanceVersion } = defaults
+    return { ...p, cfg: { ...p.cfg, cords, patchAllowanceVersion } }
+  }
+  assert(p.cfg.patchAllowanceVersion === defaults.patchAllowanceVersion)
   return p
 }

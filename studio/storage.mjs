@@ -116,7 +116,7 @@ export function report(p, s) {
   <p>Planning estimates only. Validate the drawing, materials, power, antenna patterns, interference, capacity and roaming with an on-site survey.</p></article>
   <article><div class="reportTitle">${avantorLogo}<h2>${esc(mapTitle(p))} · Copper routes</h2></div>${map('cabling')}
   <p>Teal runs are within limits. Amber runs have less than 16.4 ft to spare. Red runs exceed a limit. Gray markers have no assigned route. Dashed lines are right-angle estimates. Solid lines follow user waypoints.</p>
-  <p>Plan distance + ${c.heights ? 'AP height + ' + ft(c.heights.extra) + ' extra vertical' : ft(c.rise) + ' rise and drop'} + ${ft(c.slack)} loops ≤ 295.3 ft. Add ${ft(c.cords)} patch cords for a channel ≤ ${ft(channelLimit(c))}. Verify pathways and certify installed cable.</p>
+  <p>Plan distance + ${c.heights ? 'AP height + ' + ft(c.heights.extra) + ' extra vertical' : ft(c.rise) + ' rise and drop'} + ${ft(c.slack)} loops ≤ 295.3 ft. Add ${ft(c.cords)} total for patch cords at both ends of each run for a channel ≤ ${ft(channelLimit(c))}. Verify pathways and certify installed cable.</p>
   <p>Coordinates are feet from the upper left of the coverage bounds. Review all routes and crossings.</p></article>
   <div class="reportTitle">${avantorLogo}<h2>${esc(mapTitle(p))} · AP and cable schedule</h2></div><table><thead><tr>${columns.map((i) => '<th>' + table[0][i] + '</th>').join('')}</tr></thead><tbody>${table
     .slice(1)

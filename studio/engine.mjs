@@ -1,4 +1,5 @@
 import { mountProfile, rackTop } from './heights.mjs?v=22'
+import { fromFeet } from './units.mjs'
 
 // Geometry is expressed in drawing pixels. Only confirmed ppm converts it to metres.
 export const models = {
@@ -30,7 +31,8 @@ export const defaults = {
   rackClearance: 0.8,
   rise: 5,
   slack: 3,
-  cords: 8,
+  cords: fromFeet(5), // Both patch cords combined, per AP run.
+  patchAllowanceVersion: 1,
 }
 export const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 export const clamp = (n, a, b) => Math.max(a, Math.min(b, n))

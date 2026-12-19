@@ -1,5 +1,5 @@
-import { radio, tooClose, checkAll, distance, cable } from './engine.mjs?v=24'
-import { coverageLimits } from './balance.mjs?v=24'
+import { radio, tooClose, checkAll, distance, cable } from './engine.mjs?v=26'
+import { coverageLimits } from './balance.mjs?v=26'
 
 // Evaluate all budgets at the same height, scale, sampling points and signal
 // target as the heat map. Keep only compact footprints in the worker.
