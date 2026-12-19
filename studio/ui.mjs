@@ -15,6 +15,7 @@ import {
   bounds,
   distance,
   channelLimit,
+  draftCable,
 } from './engine.mjs'
 import { limits } from './imports.mjs'
 import { roomLabel, apLabel } from './map.mjs'
@@ -71,7 +72,7 @@ export const tiny = (action, ico, label, active = false, disabled = false) =>
 export const row = (name, value, style = '') =>
   `<div class="row"><span>${name}</span><b class="${style}">${value}</b></div>`
 export const note = (text, style = '') =>
-  `<div class="note ${style}">${icon(style === 'warn' ? 'TriangleAlert' : 'Info', 16)}<span>${text}</span></div>`
+  `<div class="note ${style}">${icon(style === 'warn' || style === 'over' ? 'TriangleAlert' : style === 'ok' ? 'CircleCheck' : 'Info', 16)}<span>${text}</span></div>`
 export const head = (title, back = true, right = '') =>
   `<div class="phead">${back ? tiny('home', 'ArrowLeft', 'Back to overview') : ''}<h2>${title}</h2>${right}</div>`
 export const num = (key, title, val, unit, min, max, step = 'any', extra = '') =>
@@ -155,7 +156,7 @@ export function bars(p, state) {
               (!p.rooms.length ? 'an MDF or IDF' : !p.ppm ? 'scale approval' : 'AP placement') +
               '</span>'
             : view === 'cabling'
-              ? '<span><i class="dot ok"></i>Within</span><span><i class="dot near"></i> &lt;16.4 ft left</span><span><i class="dot over"></i>Over limit</span>'
+              ? '<span><i class="dot ok"></i>Within limits</span><span><i class="dot over"></i>Over limit</span>'
               : `<span>${icon('Ruler', 15)}${sizeText(p)}</span>`,
   }
   function toolButton(id, s, t) {
@@ -271,7 +272,7 @@ export function apInventory(p, s, review = false) {
   return `<div class="apInventory">
     <div class="inventoryLead">${review ? '' : modelMenu(p.cfg)}<b>${mix}</b>${areaSummary(p)}
     <p>${useArea(p.cfg) ? 'Auto uses AP-635 in offices and AP-634 in warehouses.' : 'Auto uses ' + p.cfg.model + ' across this map.'} Corrections pin the AP.${review ? ' Edits follow this location when it exists in both layouts. Apply to save.' : ' Select an AP number to see its details or unpin it.'}</p>
-    ${s.view === 'cabling' ? '<p>The ring shows the area. The center shows cable status.</p>' : ''}
+    ${s.view === 'cabling' ? '<p>The ring shows the area. A green center passes both cable limits. Red exceeds a limit.</p>' : ''}
     </div>
     ${p.aps
       .map((a, i) => {
@@ -279,7 +280,7 @@ export function apInventory(p, s, review = false) {
           wire = s.wires?.[i]
         return `<article class="apCard" style="--area-color:${areaColors[h.area]}">
       <div class="apLine">${btn((review ? 'previewPick:' : 'pick:aps:') + i, '', apLabel(a), 'apNumber', `title="Find ${apLabel(a)} on map"`)}<b>${h.model}</b>${a.locked ? icon('Pin', 13) : ''}
-      <span class="${wire?.status === 'over' ? 'over' : ''}">${wire ? roomLabel(wire.room) + ' · ' + ft(wire.total) : 'No run'}</span></div>
+      <span class="${wire?.status || ''}">${wire ? roomLabel(wire.room) + ' · ' + ft(wire.total) : 'No run'}</span></div>
       ${apFields(p, a, i)}</article>`
       })
       .join('')}
@@ -444,15 +445,14 @@ function nextStep(p, s) {
 }
 const noRoom = () => note('Choose Add MDF or Add IDF at the top of this panel to check cable reach.')
 export function cableSummary(p, s) {
-  const ok = s.wires.filter((w) => w && w.status !== 'over').length
+  const ok = s.wires.filter((w) => w?.status === 'ok').length
   const longest = Math.max(...s.wires.map((w) => w?.total ?? 0), 0)
-  const near = s.wires.filter((w) => w?.status === 'near').length
-  const over = p.aps.length - ok
+  const over = s.wires.filter((w) => w?.status === 'over').length
   return !p.rooms.length
     ? noRoom()
-    : !p.aps.length || !p.ppm
+    : !p.aps.length || !p.ppm || !(ok + over)
       ? row('Equipment rooms', p.rooms.length)
-      : `<div class="checkline ${over ? 'alert' : near ? 'amber' : ''}">${icon(over || near ? 'TriangleAlert' : 'CircleCheck', 19)}<span>${over ? over + ' over limit' : near ? near + ' near limit' : 'All runs within limits'}</span><b>${ok}/${p.aps.length}</b></div>` +
+      : `<div class="checkline${over ? ' alert' : ''}">${icon(over ? 'TriangleAlert' : 'CircleCheck', 19)}<span>${over ? over + ' over limit' : 'All runs within limits'}</span><b>${ok}/${ok + over}</b></div>` +
         row('Longest channel', ft(longest)) +
         row('Equipment rooms', p.rooms.length)
 }
@@ -901,6 +901,7 @@ const mountOption = (checked) =>
 function toolPanel(p, s) {
   const t = s.tool,
     count = s.pending.length
+  const draft = draftCable(p, s)
   const title = {
     MDF: 'Place MDF',
     IDF: 'Place IDF',
@@ -940,6 +941,7 @@ function toolPanel(p, s) {
           (t === 'racks' ? rackField(p, s) : '') +
           (t === 'outline' && count === 2 ? primary('rectOutline', 'Use rectangle', 'Square') : '') +
           (t === 'route' ? row('Destination', apLabel(p.aps[s.routeIndex])) : '') +
+          (draft ? row('Full channel', ft(draft.total)) + cableResult(draft) : '') +
           (count
             ? btn('backPoint', 'Undo2', 'Undo point', 'wide', count === 1 && t === 'route' ? 'disabled' : '')
             : '') +
@@ -980,6 +982,14 @@ function materialForm(t, material, loss) {
     num('loss', 'Loss per crossing', loss, 'dB', 0, 80)
   )
 }
+function cableResult(w) {
+  if (w.status === 'ok')
+    return note(`Within limits · ${ft(w.remaining)} spare. ${w.crossing ? 'Check wall or rack crossings.' : 'Confirm the installed route.'}`, 'ok')
+  const limit = w.linkOver && w.channelOver ? 'Both cable limits exceeded' : w.linkOver ? 'Permanent link over limit' : 'Full channel over limit'
+  // Round up so following the displayed reduction always brings the run into range.
+  const reduction = (Math.ceil(inFeet(-w.remaining, 8) * 10) / 10).toFixed(1)
+  return note(`${limit}. Shorten the run by ${reduction} ft or more, or add an IDF.`, 'over')
+}
 function inspect(p, s) {
   const { kind: k, index: i } = s.selection,
     q = p[k][i],
@@ -1019,15 +1029,10 @@ function inspect(p, s) {
               row('Straight line', ft(w.direct)) +
               row(w.manual ? 'Traced route' : 'Right-angle route', ft(w.path)) +
               row('Rise + slack', ft(w.rise + p.cfg.slack)) +
-              row('Permanent link', ft(w.link) + ' / 295.3 ft', w.link > 90 ? 'over' : '') +
+              row('Permanent link', ft(w.link) + ' / 295.3 ft', w.linkOver ? 'over' : '') +
               row('Patch cords total', ft(p.cfg.cords)) +
-              row('Full channel', ft(w.total) + ' / ' + ft(channelLimit(p.cfg)), w.status) +
-              note(
-                w.status === 'over'
-                  ? `Over by ${ft(-w.remaining)}. Move the AP, trace the pathway or add an IDF.`
-                  : `${ft(Math.max(0, w.remaining))} spare. ${w.crossing ? 'Check wall or rack crossings.' : 'Confirm the installed route.'}`,
-                w.status === 'ok' ? '' : 'warn',
-              ) +
+              row('Full channel', ft(w.total) + ' / ' + ft(channelLimit(p.cfg)), w.channelOver ? 'over' : '') +
+              cableResult(w) +
               btn('route', 'Route', w.manual ? 'Redraw cable' : 'Trace actual route', 'wide') +
               (w.manual ? btn('clearRoute', 'RotateCcw', 'Reset to estimate', 'wide') : ''),
       )

@@ -1,9 +1,9 @@
 import { mountProfile, trialHeights } from './heights.mjs?v=22'
 import { fromFeet, inFeet } from './units.mjs'
-import { balanceSpacing } from './balance.mjs?v=26'
-import { compareCounts } from './counts.mjs?v=26'
+import { balanceSpacing } from './balance.mjs?v=27'
+import { compareCounts } from './counts.mjs?v=27'
 import { scaleEvidence } from './dimensions.mjs'
-import { radio, equipment, editEquipment, optimize, cable, checkAll, survey } from './engine.mjs?v=26'
+import { radio, equipment, editEquipment, optimize, cable, checkAll, survey } from './engine.mjs?v=27'
 
 export function featureSelection(p) {
   const a = p.suggestions

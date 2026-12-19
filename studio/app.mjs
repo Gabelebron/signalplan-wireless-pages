@@ -294,7 +294,7 @@ function fit() {
 function fitPlan(showScale = false) {
   fit()
   const evidence = showScale ? scaleEvidence(p) : null
-  const footprint = p.suggestions?.boundary || p.outline
+  const footprint = (!p.aps.length && p.suggestions?.boundary) || p.outline
   if (
     !p.planPanel &&
     !p.suggestions?.enclosed &&
@@ -307,12 +307,9 @@ function fitPlan(showScale = false) {
   const refs = showScale ? visible.flatMap((r) => [r.a, r.b]) : []
   const b = bounds([...footprint, ...refs, ...p.rooms]),
     target = fitBox(p, stage, 1, s.pan)
-  const rect = stage.getBoundingClientRect()
-  const w = rect.width - (rect.width < 660 ? 30 : 120),
-    h = rect.height - 160
-  s.zoom = clamp(0.88 * Math.min((w * target.unit) / b.w, (h * target.unit) / b.h), 1, 6)
-  const newBox = fitBox(p, stage, s.zoom, s.pan)
-  s.pan = { x: b.x + b.w / 2 - p.w / 2, y: b.y + b.h / 2 - p.h / 2 + 8 * newBox.unit }
+  const ratio = Math.min(target.usableWidth / b.w, target.usableHeight / b.h)
+  s.zoom = clamp(0.98 * target.unit * ratio, 1, 6)
+  s.pan = { x: b.x + b.w / 2 - p.w / 2, y: b.y + b.h / 2 - p.h / 2 }
 }
 async function readFloor(id, progress) {
   const item = await sharedRead(id)
@@ -375,8 +372,8 @@ function step(back) {
   render(true)
 }
 function resize() {
-  s.compact = stage.clientWidth < 560
   frame = fitBox(p, stage, s.zoom, s.pan)
+  s.compact = frame.compact
   map.setAttribute('viewBox', frame.view)
 }
 function paint() {
@@ -609,7 +606,7 @@ function calculateInBackground(plan, signal) {
       }
     }
     try {
-      worker = new Worker(new URL('./placement-worker.mjs?v=26', import.meta.url), { type: 'module' })
+      worker = new Worker(new URL('./placement-worker.mjs?v=27', import.meta.url), { type: 'module' })
       signal.addEventListener('abort', cancel, { once: true })
       worker.onmessage = ({ data }) => finish(data.layout, data.error)
       worker.onerror = (e) => {
@@ -1437,11 +1434,11 @@ function help() {
   <li><b>Save the layout.</b> Choose Apply estimate or Apply layout. Coverage shows estimated signal. Cabling lists runs in feet. Click a run to trace tray bends and check allowances. Verify scale, mount heights, coverage and routes on site.</li>
   <li><b>Make changes.</b> After applying, choose Add IDF to mark another room. Cable lengths update and AP locations stay put. Use Compare layouts to review a new placement. Add one AP manually waits for a map click. Manually placed or moved APs stay pinned until you unpin them.</li></ol>
   <details><summary>Why are there no APs yet?</summary><p>Wait for the scan to finish. After AI analysis the preview opens automatically. If you closed it, choose Review layout. Check the estimated size and the building outline before applying. If the scale is uncertain, zoom to a long printed distance, click its two endpoints, enter the length in feet and choose Use distance. Adding an MDF locates the cable origin. Apply the preview to see the APs in Coverage and runs in Cabling.</p></details>
-  <details><summary>What the measurements mean</summary><p>On drawings without units, several spans in both directions can support a preview assuming millimeters. Verify the units and a known distance first. The spread compares the largest and smallest scale estimates in a matching group. It does not measure real-world accuracy. Printed dimensions can differ from a drawing marked NTS (not to scale). Verify a long reference on site. Selecting a numbered length zooms to its endpoints.</p></details>
+  <details><summary>What the measurements mean</summary><p>Top and bottom lines show the overall width of the coverage outline. Side lines show its overall depth. These measurements span the outermost corners, including any recesses. The ≈ symbol marks a suggested boundary or estimated scale.</p><p>On drawings without units, several spans in both directions can support a preview assuming millimeters. Verify the units and a known distance first. The spread compares the largest and smallest scale estimates in a matching group. It does not measure real-world accuracy. Printed dimensions can differ from a drawing marked NTS (not to scale). Verify a long reference on site. Selecting a numbered length zooms to its endpoints.</p></details>
   <details><summary>How signal estimates work</summary><p>A 5.2 GHz log-distance model uses the lower of AP transmit power and client EIRP, plus AP gain, minus reserve, 46.77 dB at 3.28 ft, distance loss and barrier losses. Distance includes the height difference. Path loss grows by 10 × n × log₁₀(distance in feet / 3.28084).</p>
   <p>AP-635 and AP-565EX use published 5 GHz peak gains. AP-634 assumes a direct-mounted AP-ANT-311 at 5 dBi net on 5 GHz. Check the installed antenna and adjust net gain in Design &amp; AI if needed. Peak gain in every direction is optimistic. This model has no 3D antenna patterns, stock database, interference or capacity simulation.</p>
   <p>A rack adds its selected loss if the straight signal path crosses below its top. Unknown heights use the full rack loss. Samples exclude racks and omitted areas. The planner tests a grid against clearance, spacing, signal and reach. It favors new coverage and lower cable lengths. An AP left pinned may violate limits.</p></details>
-  <details><summary>What the cable checks mean</summary><p>Automatic routes use the nearest marked room by horizontal plus vertical map distance. The two right-angle paths have the same length. The planner prefers an indoor path where available, then fewer obstructions. Trace bends for tray routes. Review crossings and verify both limits on site.</p></details>
+  <details><summary>What the cable checks mean</summary><p>A green run is within both the permanent link and full channel limits. Red means at least one limit is exceeded. Select an AP to check each length and see the spare distance or required reduction.</p><p>Automatic routes use the nearest marked room by horizontal plus vertical map distance. The two right-angle paths have the same length. The planner prefers an indoor path where available, then fewer obstructions. Trace bends for tray routes. Review crossings and verify both limits on site.</p></details>
   <p class="muted">Scroll to zoom. Drag empty space to pan. Esc cancels a tool. Ctrl+Z undoes edits. Changes save to the shared team project. Wait for Shared · Saved before closing.</p>
   <p class="muted">SignalPlan · Avantor wireless lab</p>`,
   )

@@ -3,7 +3,7 @@ import { mapTitle } from './maps.mjs'
 import { useArea, bounds, percent, channelLimit, distance, crosses, hits } from './engine.mjs'
 import { ft, inFeet } from './units.mjs'
 import { scaleEvidence } from './dimensions.mjs'
-import { apLabel, svgContents } from './map.mjs'
+import { apLabel, dimensionPad, svgContents } from './map.mjs'
 import {
   layoutTools,
   layoutNames,
@@ -24,7 +24,7 @@ export function previewDrawing(preview) {
   // Keep the map and marker sizes stable when comparing the two proposals.
   const count = preview.choices?.standard?.aps.length ?? floor.aps.length
   const unit = Math.max(b.w, b.h) / (count > 35 ? 680 : 445)
-  const pad = 27 * unit
+  const pad = dimensionPad * unit
   const box = [b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2].join(' ')
   const state = { ...preview, tool: 'preview', pending: [], showPins: true, layer: 'all', opacity: 1 }
   // The workspace SVG remains mounted while this review dialog is open.
@@ -140,7 +140,7 @@ export function layoutReview(original, preview, before) {
       ? 'Review the floor boundary, walls and rack rows.'
       : view === 'cabling'
         ? hasRooms
-          ? 'Dashed lines are estimated routes. Select an AP after applying to trace its route.'
+          ? 'Green runs pass both limits. Red runs exceed a limit. Dashed lines show estimated routes.'
           : 'Select Add MDF or Add IDF, then click its location on the map.'
         : 'Estimated 5 GHz signal at ' + c.target + ' dBm · Red areas are below target.'
   const details =
@@ -162,7 +162,6 @@ export function layoutReview(original, preview, before) {
         row('Routes crossing walls or racks', crossing)
       : '')
   const warning =
-    (over ? note(over + ' pinned runs exceed a cable limit.', 'warn') : '') +
     (issues.some((i) => i.length)
       ? note('Review flagged mounts after applying. Pinned locations were preserved.', 'warn')
       : '') +
@@ -218,7 +217,7 @@ export function layoutReview(original, preview, before) {
               ) +
               row('Longest channel', ft(Math.max(...lengths))) +
               (over
-                ? ''
+                ? note(over + (over === 1 ? ' run exceeds' : ' runs exceed') + ' a cable limit.', 'over')
                 : '<p class="cableOk">' + icon('CircleCheck', 15) + ' Within both length limits</p>') +
               '<p>' +
               (crossing

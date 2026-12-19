@@ -57,7 +57,7 @@ test('sheet ratio and architectural scales, multiple views, unscaled pages', () 
 })
 test('exact copper limits, patch-only breach and fixed-link-only breach', () => {
   const c = { rise: 4, slack: 6, cords: 10 }
-  assert.equal(runLengths(80, c).status, 'near')
+  assert.equal(runLengths(80, c).status, 'ok')
   assert.equal(runLengths(80, c).total, 100)
   assert.equal(runLengths(80.01, { ...c, cords: 2 }).status, 'over')
   assert.equal(runLengths(75, { ...c, cords: 16 }).status, 'over')
@@ -275,9 +275,9 @@ test('feet and square feet in the interface, settings, and cable schedule preser
   assert.equal(row[headers.indexOf('X (ft from left)')], '132.81')
   assert.deepEqual(p.cfg, before)
   const limits = { rise: 0, slack: 0, cords: 10 }
-  assert.equal(runLengths(fromFeet(295.27), limits).status, 'near')
+  assert.equal(runLengths(fromFeet(295.27), limits).status, 'ok')
   assert.equal(runLengths(fromFeet(295.28), limits).status, 'over')
-  assert.equal(runLengths(90, limits).status, 'near')
+  assert.equal(runLengths(90, limits).status, 'ok')
 })
 
 test('all older floors adopt five feet combined without changing service loops, APs or traced routes', () => {

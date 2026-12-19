@@ -1,5 +1,5 @@
 import { mapTitle } from './maps.mjs'
-import { apLabel, roomLabel, svgContents } from './map.mjs'
+import { apLabel, roomLabel, dimensionPad, svgContents } from './map.mjs'
 import { choices, preferences } from './preferences.mjs'
 import { mountProfile } from './heights.mjs'
 import { sheetNotes } from './height-ui.mjs'
@@ -91,8 +91,12 @@ export function csv(p, s) {
 export function report(p, s) {
   const t = s.stats,
     c = p.cfg
+  const unit = Math.max(p.w, p.h) / 920
+  // Keep dimension text readable on paper without enlarging the AP pins.
+  const dimensionUnit = unit * 1.4
+  const pad = p.ppm || p.references?.length ? dimensionPad * dimensionUnit : 0
   const map = (view) =>
-    `<svg viewBox="0 0 ${p.w} ${p.h}">${svgContents(p, { ...s, selection: null, tool: 'pan', view, layer: 'all', pending: [], proposals: false, opacity: 1 }, Math.max(p.w, p.h) / 920, true)}</svg>`
+    `<svg viewBox="${-pad} ${-pad} ${p.w + pad * 2} ${p.h + pad * 2}">${svgContents(p, { ...s, dimensionUnit, selection: null, tool: 'pan', view, layer: 'all', pending: [], proposals: false, opacity: 1 }, unit, true)}</svg>`
   const d = preferences(c)
   const table = schedule(p, s)
   const profile = mountProfile(p)
@@ -115,12 +119,16 @@ export function report(p, s) {
   <p>Blue marks offices and purple marks warehouse areas. Check automatic assignments. ${hardware.some((h) => h.assumed) ? 'AP-634 assumes a direct-mounted AP-ANT-311 with 5 dBi net planning gain.' : ''}</p>
   <p>Planning estimates only. Validate the drawing, materials, power, antenna patterns, interference, capacity and roaming with an on-site survey.</p></article>
   <article><div class="reportTitle">${avantorLogo}<h2>${esc(mapTitle(p))} · Copper routes</h2></div>${map('cabling')}
-  <p>Teal runs are within limits. Amber runs have less than 16.4 ft to spare. Red runs exceed a limit. Gray markers have no assigned route. Dashed lines are right-angle estimates. Solid lines follow user waypoints.</p>
+  <p>Green runs pass both cable limits. Red runs exceed at least one limit. Dashed lines are right-angle estimates. Solid lines follow user waypoints.</p>
   <p>Plan distance + ${c.heights ? 'AP height + ' + ft(c.heights.extra) + ' extra vertical' : ft(c.rise) + ' rise and drop'} + ${ft(c.slack)} loops ≤ 295.3 ft. Add ${ft(c.cords)} total for patch cords at both ends of each run for a channel ≤ ${ft(channelLimit(c))}. Verify pathways and certify installed cable.</p>
   <p>Coordinates are feet from the upper left of the coverage bounds. Review all routes and crossings.</p></article>
   <div class="reportTitle">${avantorLogo}<h2>${esc(mapTitle(p))} · AP and cable schedule</h2></div><table><thead><tr>${columns.map((i) => '<th>' + table[0][i] + '</th>').join('')}</tr></thead><tbody>${table
     .slice(1)
-    .map((r) => '<tr>' + columns.map((i) => '<td>' + esc(r[i]) + '</td>').join('') + '</tr>')
+    .map((r) => '<tr>' + columns.map((i) => {
+      if (i === 15 && r[i] === 'ok') return '<td class="ok">Pass</td>'
+      if (i === 15 && r[i] === 'over') return '<td class="over">Over</td>'
+      return '<td>' + esc(r[i]) + '</td>'
+    }).join('') + '</tr>')
     .join('')}</tbody></table>`
   window.print()
 }

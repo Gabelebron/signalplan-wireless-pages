@@ -1,10 +1,10 @@
 import { rackTop } from './heights.mjs'
-import { bounds, clamp, rectPoints, edges, equipment, areaColors, areaNames } from './engine.mjs'
+import { bounds, clamp, rectPoints, edges, equipment, areaColors, areaNames, draftCable } from './engine.mjs'
 import { drawing } from './sample.mjs'
 import { ft } from './units.mjs'
 import { scaleEvidence } from './dimensions.mjs'
 
-export const colors = { ok: '#07877d', over: '#dc3546', near: '#c26c05', none: '#6e7b91' }
+export const colors = { ok: '#128337', over: '#d12032' }
 export const roomLabel = (r) => r.id.replace(/(\d+)$/, (_, n) => ' ' + n.padStart(2, '0'))
 export const apLabel = (a) => 'AP ' + String(a.id).padStart(2, '0')
 const pts = (points) => points.map((q) => q.x + ',' + q.y).join(' ')
@@ -36,21 +36,62 @@ export function heatImage(s, t) {
   return cv.toDataURL()
 }
 
+// Dimension lines sit outside the coverage bounds, in screen units. Keep
+// enough space for their labels on full-sheet plans and printed maps.
+export const dimensionPad = 40
+function dimensionLines(p, outline, unit, compact, suggested) {
+  const estimate = !p.ppm && p.references?.length ? scaleEvidence(p) : null
+  const ppm = p.ppm || (estimate?.canPreview && estimate.ppm)
+  if (!ppm || !outline?.length) return ''
+  const { x, y, w, h } = bounds(outline)
+  if (!(w > 0 && h > 0)) return ''
+  const approximate = suggested || !p.ppm || /estimate|assumes millimeters/i.test(p.source)
+  const label = (span) => (approximate ? '≈ ' : '') + ft(span / ppm)
+  const width = label(w), depth = label(h)
+  const offset = compact ? 17 : 25
+  const font = compact ? 10 : 12
+  const ink = '#194775'
+  function side(axis, originX, originY, span, direction, text) {
+    const length = span / unit
+    const y = direction * offset
+    const labelWidth = Math.ceil(text.length * font * 0.6) + 12
+    const labelHeight = font + 8
+    // A thin white outline keeps lines visible over title blocks and notes.
+    const ticks = `M0 ${direction * 4}V${y + direction * 5} M${length} ${direction * 4}V${y + direction * 5}
+      M0 ${y}H${length} M-4 ${y + 4}l8 -8 M${length - 4} ${y + 4}l8 -8`
+    return `<g data-dimension="${axis}" transform="translate(${originX} ${originY}) scale(${unit})${axis === 'depth' ? ' rotate(-90)' : ''}">
+      <path d="${ticks}" fill="none" stroke="white" stroke-width="3.8"/>
+      <path d="${ticks}" fill="none" stroke="${ink}" stroke-width="1.25"/>
+      <g transform="translate(${length / 2} ${y})">
+        <rect x="${-labelWidth / 2}" y="${-labelHeight / 2}" width="${labelWidth}" height="${labelHeight}" rx="5" fill="white" stroke="#9ab7cf"/>
+        <text fill="${ink}" text-anchor="middle" y="${font * 0.34}" font-size="${font}" font-weight="680">${text}</text>
+      </g></g>`
+  }
+  return `<g class="floorDimensions" pointer-events="none" role="img" aria-label="Overall width ${width}, depth ${depth}">
+    ${side('width', x, y, w, -1, width)}
+    ${side('width', x, y + h, w, 1, width)}
+    ${side('depth', x, y + h, h, -1, depth)}
+    ${side('depth', x + w, y + h, h, 1, depth)}
+  </g>`
+}
+
 export function fitBox(p, stage, zoom, pan) {
   const { width, height } = stage.getBoundingClientRect()
-  const slim = width < 660
+  const slim = stage.ownerDocument?.defaultView?.matchMedia('(max-width: 860px)').matches ?? width < 660
+  const compact = width < 560 || height < 340
+  const pad = p.ppm || p.references?.length ? (compact ? 29 : dimensionPad) : 0
   const left = slim ? 12 : 78,
     right = slim ? 12 : 32,
     top = slim ? 55 : 64,
     bottom = slim ? 89 : 87
-  const unit =
-    1 /
-    (zoom * Math.min(Math.max(100, width - left - right) / p.w, Math.max(100, height - top - bottom) / p.h))
+  const usableWidth = Math.max(48, width - left - right - 2 * pad)
+  const usableHeight = Math.max(48, height - top - bottom - 2 * pad)
+  const unit = 1 / (zoom * Math.min(usableWidth / p.w, usableHeight / p.h))
   const w = width * unit,
     h = height * unit
   const x = (p.w - w - (left - right) * unit) / 2 + pan.x,
     y = (p.h - h - (top - bottom) * unit) / 2 + pan.y
-  return { unit, w, h, x, y, view: [x, y, w, h].join(' ') }
+  return { unit, w, h, x, y, compact, usableWidth, usableHeight, view: [x, y, w, h].join(' ') }
 }
 
 export function svgContents(p, state, unit, paper = false) {
@@ -58,6 +99,7 @@ export function svgContents(p, state, unit, paper = false) {
   const edit = tool === 'select',
     isWire = view === 'cabling',
     isSignal = view === 'coverage'
+  const draft = draftCable(p, state)
   const active = (kind, i) => sel?.kind === kind && sel.index === i
   const target = (kind, i) =>
     edit && !paper ? `data-kind="${kind}" data-index="${i}" class="selectable"` : ''
@@ -74,7 +116,8 @@ export function svgContents(p, state, unit, paper = false) {
   }
   const hint = (kind, i) => (active(kind, i) ? '#4d51ea' : null)
   const showSuggestion = !paper && !state.proposals && !p.aps.length && tool !== 'outline'
-  const poly = pts((showSuggestion && p.suggestions?.boundary) || p.outline)
+  const outline = (showSuggestion && p.suggestions?.boundary) || p.outline
+  const poly = pts(outline)
   const perimeter = `<polygon points="${poly}" fill="none" stroke="#0e8690" stroke-width="${2 * unit}" stroke-dasharray="${6 * unit} ${4 * unit}"/>`
   let html = `<defs><clipPath id="inside"><polygon points="${poly}"/></clipPath>
      <pattern id="hash" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M0 10L10 0" stroke="#bc4750" stroke-opacity=".33" stroke-width="2"/></pattern>
@@ -153,25 +196,28 @@ export function svgContents(p, state, unit, paper = false) {
       })
       .join('')
   }
+  // Keep any markers outside the outline selectable and above the dimensions.
+  const measured = (proposals && state.useBoundary && p.suggestions?.boundary) || outline
+  html += dimensionLines(p, measured, state.dimensionUnit ?? unit, !paper && state.compact, measured !== p.outline)
   if (view !== 'drawing' || state.showPins || sel) {
     html += p.aps
       .map((a, i) => {
         const open = active('aps', i) || (tool === 'route' && state.routeIndex === i),
-          wire = wires[i]
+          wire = draft && state.routeIndex === i ? draft : wires[i]
         const hw = equipment(p, a),
           pinColor = areaColors[hw.area]
-        const col = isWire ? colors[wire?.status || 'none'] : pinColor
+        const col = isWire && wire ? colors[wire.status] : pinColor
         const name = apLabel(a)
         const dim = tool === 'route' ? !open : selectedRoom && p.rooms[sel.index] !== wire?.room
-        const warning = issues[i]?.length || wire?.status === 'over'
+        const warning = (!isWire && issues[i]?.length) || wire?.status === 'over'
         return `<g transform="translate(${a.x} ${a.y}) scale(${scaled})" ${target('aps', i)} aria-label="${name}" ${edit ? 'tabindex="0" role="button"' : ''} opacity="${dim ? 0.45 : 1}">
-        <title>${name} · ${areaNames[hw.area]} · ${hw.model} · ${wire ? roomLabel(wire.room) + ' · ' + ft(wire.total) : 'No cable estimate'}</title>
+        <title>${name} · ${areaNames[hw.area]} · ${hw.model} · ${wire ? roomLabel(wire.room) + ' · ' + ft(wire.total) + (wire.status === 'ok' ? ' · Within limits' : ' · Over limit') : 'No cable estimate'}</title>
         <circle r="17" fill="transparent"/>
         ${isWire ? `<circle r="14.5" fill="none" stroke="${pinColor}" stroke-width="2.6"/>` : ''}
         ${open ? `<circle class="pulse" r="17" fill="#2871ee" fill-opacity=".16" stroke="#1e61df" stroke-width="1.5"/>` : ''}
         <g class="pin"><circle r="11.6" stroke="white" stroke-width="2" fill="${col}"/>
         <text text-anchor="middle" y="3.7" font-size="10.5" font-weight="750" fill="white">${String(a.id).padStart(2, '0')}</text></g>
-        ${warning ? '<circle cx="9" cy="-9" r="4.5" fill="#f85b35" stroke="#fff" stroke-width="1.5"/>' : a.locked ? '<circle cx="9" cy="-9" r="3.5" fill="#17354a" stroke="#fff"/>' : ''}
+        ${warning ? `<circle cx="9" cy="-9" r="4.5" fill="${wire?.status === 'over' ? colors.over : '#f85b35'}" stroke="#fff" stroke-width="1.5"/>` : a.locked ? '<circle cx="9" cy="-9" r="3.5" fill="#17354a" stroke="#fff"/>' : ''}
         ${open && wire && tool !== 'route' ? `<g transform="translate(0 -31)"><rect x="-38" y="-10" width="76" height="20" rx="6" fill="#122b42"/><text font-size="11" text-anchor="middle" fill="white" y="4">${ft(wire.total)}</text></g>` : ''}
         </g>`
       })
@@ -197,8 +243,8 @@ export function svgContents(p, state, unit, paper = false) {
     <path d="${line(q, ap)}" stroke-dasharray="${4 * scaled} ${3 * scaled}"/>
     <circle cx="${q.x}" cy="${q.y}" r="${6 * scaled}" fill="#fff"/><circle cx="${q.x}" cy="${q.y}" r="${scaled}"/></g>`
   }
-  if (tool === 'route' && pending.length) {
-    html += `<path d="${line(pending.at(-1), p.aps[state.routeIndex])}" fill="none" stroke="#504be4" stroke-width="${unit * 2}" stroke-dasharray="${unit * 5} ${unit * 4}"/>`
+  if (draft) {
+    html += `<path d="${line(pending.at(-1), p.aps[state.routeIndex])}" fill="none" stroke="${colors[draft.status]}" stroke-width="${unit * 2}" stroke-dasharray="${unit * 5} ${unit * 4}"/>`
   }
   if (tool === 'scale' && !paper && !pending.length && p.references?.length) {
     const evidence = scaleEvidence(p)
@@ -219,11 +265,12 @@ export function svgContents(p, state, unit, paper = false) {
     html += `<rect ${rect(bounds(pending))} stroke="#514ce1" stroke-width="${2 * unit}" fill="#514ce125"/>`
   }
   if (pending.length) {
-    html += `<polyline points="${pts(pending)}" fill="none" stroke-width="${unit * 3}" stroke="#514ce1"/>${pending.map((a, i) => `<circle cx="${a.x}" cy="${a.y}" r="${unit * (i ? 4 : 6)}" stroke="white" stroke-width="${2 * unit}" fill="#514ce1"/>`).join('')}`
+    const ink = draft ? colors[draft.status] : '#514ce1'
+    html += `<polyline points="${pts(pending)}" fill="none" stroke-width="${unit * 3}" stroke="${ink}"/>${pending.map((a, i) => `<circle cx="${a.x}" cy="${a.y}" r="${unit * (i ? 4 : 6)}" stroke="white" stroke-width="${2 * unit}" fill="${ink}"/>`).join('')}`
   }
   return (
     html +
-    '<path id="rubber" fill="#625df51a" stroke="#504be4" stroke-width="' +
+    `<path id="rubber" fill="#625df51a" stroke="${draft ? colors[draft.status] : '#504be4'}" stroke-width="` +
     2 * unit +
     '" stroke-dasharray="' +
     unit * 5 +

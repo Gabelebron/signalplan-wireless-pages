@@ -72,7 +72,7 @@ test('saved defaults are reusable and never copy site notes or login credentials
 test('site limits can lower the channel threshold but never increase either copper limit', () => {
   const settings = { rise: 0, slack: 0, cords: 8, channelLimit: 75 }
   assert.equal(runLengths(68, settings).status, 'over')
-  assert.equal(runLengths(67, settings).status, 'near')
+  assert.equal(runLengths(67, settings).status, 'ok')
   assert.equal(runLengths(94, { ...settings, channelLimit: 200 }).status, 'over')
   assert.equal(runLengths(91, { ...settings, cords: 0, channelLimit: 200 }).status, 'over')
   const p = sample()

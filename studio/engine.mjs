@@ -162,17 +162,24 @@ export function checkAll(p) {
 // Keep the physical ceiling even when a site imposes a shorter channel.
 export const channelLimit = (c) =>
   Number.isFinite(c.channelLimit) && c.channelLimit > 0 ? Math.min(100, c.channelLimit) : 100
+// Allow only floating-point noise when adding lengths at the exact limit.
+const exceeds = (length, limit) => length - limit > 1e-8
 export function runLengths(m, c, rise = c.rise) {
   const link = m + rise + c.slack,
     total = link + c.cords
-  const remaining = Math.min(90 - link, channelLimit(c) - total)
+  const limit = channelLimit(c)
+  const remaining = Math.min(90 - link, limit - total)
+  const linkOver = exceeds(link, 90)
+  const channelOver = exceeds(total, limit)
   return {
     path: m,
     rise,
     link,
     total,
-    remaining,
-    status: remaining < -1e-8 ? 'over' : remaining < 5 ? 'near' : 'ok',
+    remaining: Math.abs(remaining) <= 1e-8 ? 0 : remaining,
+    linkOver,
+    channelOver,
+    status: linkOver || channelOver ? 'over' : 'ok',
   }
 }
 function route(p, ap, r, manual) {
@@ -208,6 +215,12 @@ export function cable(p, ap) {
   const length = (r) => Math.abs(ap.x - r.x) + Math.abs(ap.y - r.y)
   const closest = p.rooms.reduce((best, r) => (length(r) < length(best) ? r : best))
   return route(p, ap, closest, false)
+}
+// Use the same complete route (including the final segment) as Finish route.
+export function draftCable(p, state) {
+  if (state.tool !== 'route' || !state.pending.length) return null
+  const [room, ...via] = state.pending
+  return cable(p, { ...p.aps[state.routeIndex], room: room.id, via })
 }
 // AP-635 uses its integrated 5 GHz antenna. Assume a direct-mount AP-ANT-311
 // on AP-634 unless the planner specifies a net gain at the radio.

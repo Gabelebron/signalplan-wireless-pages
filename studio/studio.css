@@ -13,6 +13,8 @@
   --accent: #185ee1;
   --deep: #114fca;
   --aqua: #038675;
+  --cable-pass: #128337;
+  --cable-fail: #d12032;
   --panel: 340px;
   --shadow: 0 3px 9px #27446309, 0 1px 3px #182c4309;
   font:
@@ -836,9 +838,10 @@ main {
   font-size: 11px;
   line-height: 1.3;
 }
-.checkline {
+.checkline,
+.note.ok {
   gap: 8px;
-  color: #027565;
+  color: #106731;
   background: #eaf9f3;
   min-height: 40px;
   padding: 9px 11px;
@@ -850,13 +853,10 @@ main {
 .checkline b {
   margin-left: auto;
 }
-.checkline.alert {
+.checkline.alert,
+.note.over {
   background: #fff0ef;
-  color: #bc3245;
-}
-.checkline.amber {
-  background: #fff6e1;
-  color: #a5600b;
+  color: #b21a2a;
 }
 .foot {
   padding: 16px var(--g) 15px;
@@ -995,23 +995,19 @@ main {
   flex-shrink: 0;
 }
 .dot.ok {
-  background: #07957d;
-}
-.dot.near {
-  background: #e49423;
+  background: var(--cable-pass);
 }
 .dot.over {
-  background: #dc364b;
+  background: var(--cable-fail);
 }
-b.ok {
-  color: var(--aqua);
+b.ok,
+.apLine span.ok {
+  color: #106731;
 }
 b.over,
+.apLine span.over,
 .row b.over {
   color: #c31b28;
-}
-b.near {
-  color: #b06909;
 }
 dialog {
   width: min(440px, calc(100vw - 24px));
@@ -1380,7 +1376,7 @@ summary {
     height: calc(100dvh - 55px);
     display: grid;
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(215px, 44%) minmax(0, 1fr);
+    grid-template-rows: minmax(280px, 44%) minmax(0, 1fr);
   }
   #panel {
     border-left: 0;
@@ -1889,7 +1885,7 @@ dialog:has(.heightDialog) {
 }
 .heightScenario em {
   font-size: 10px;
-  color: #984512;
+  color: var(--cable-fail);
   font-style: normal;
 }
 @media (max-width: 580px) {
@@ -2895,7 +2891,7 @@ dialog:has(.layoutReview) .modalBody {
   color: #874709;
 }
 .previewInfo .cableOk {
-  color: #047259;
+  color: #106731;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -3962,6 +3958,14 @@ dialog:has(.layoutReview) .modalBody {
     padding: 6px;
     text-align: left;
     border-bottom: 1px solid #cbd4df;
+  }
+  #paper td.ok {
+    color: var(--cable-pass);
+    font-weight: 700;
+  }
+  #paper td.over {
+    color: var(--cable-fail);
+    font-weight: 700;
   }
   #paper tr {
     break-inside: avoid;
