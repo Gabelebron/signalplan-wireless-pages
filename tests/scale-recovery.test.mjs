@@ -5,7 +5,7 @@ import { areaScale, sheetTotal, totalAreaLabel } from '../studio/area-scale.mjs'
 import { perimeterRules, perimeterRefs } from '../studio/perimeter.mjs'
 import { scaleEvidence } from '../studio/dimensions.mjs'
 import { featureSelection, prepareLayout, calculateLayout, pendingLayout } from '../studio/planning.mjs'
-import { recoverAnalysis } from '../studio/analysis.mjs'
+import { recoverAnalysis, titleMargins } from '../studio/analysis.mjs'
 import { layoutReview } from '../studio/preview.mjs'
 import { panel } from '../studio/ui.mjs'
 import { area, inside } from '../studio/engine.mjs'
@@ -68,6 +68,19 @@ test('a floor total cannot override scale conflicts, a manual perimeter, an unve
   assert.equal(pendingLayout(applied),false)
   for (const bad of [{value:0},{unit:'ft'},{origin:'AI'},{value:'2,200'},{value:Infinity}])
     assert.throws(()=>validate({...p,floorTotal:{...p.floorTotal,...bad}}))
+})
+
+test('saved plans scan the margins around the actual floor first and skip ineligible views', () => {
+  const p = drawing()
+  delete p.floorTotal
+  assert.deepEqual(titleMargins(p,1), [[0,0,850,50],[0,505,850,45]])
+  const box = [[200,100],[650,100],[650,450],[200,450]].map(([x,y]) => ({x,y}))
+  p.suggestions.boundary = box
+  assert.deepEqual(titleMargins(p,1), [[0,0,850,100],[0,450,850,100],[0,100,200,350],[650,100,200,350]])
+  assert.deepEqual(titleMargins(p,.5), [[0,0,425,50],[0,225,425,50]])
+  for (const other of [{manualBoundary:true},{planPanel:true},{ppm:1},{variableScale:true},{suggestions:{}},
+    {references:[{}]},{floorTotal:drawing().floorTotal},{sheetHeights:{multi:true}}])
+    assert.deepEqual(titleMargins({...p,...other},1), [])
 })
 
 test('the estimate flows to the AP comparison, disclosures, review and save/reopen paths', () => {

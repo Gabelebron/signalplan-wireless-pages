@@ -318,19 +318,21 @@ function fitPlan(showScale = false) {
   s.zoom = clamp(0.98 * target.unit * ratio, 1, 6)
   s.pan = { x: b.x + b.w / 2 - p.w / 2, y: b.y + b.h / 2 - p.h / 2 }
 }
-async function readFloor(id, progress) {
+async function readFloor(id, progress, cancel) {
   const item = await sharedRead(id)
   // Refinement is a view-time suggestion. Reading a project never writes it.
   let plan = await recheckDrawing(item.plan).catch(() => item.plan)
-  plan = await recoverAnalysis(plan, progress).catch(() => plan)
+  const recovery = cancel ? AbortSignal.any([cancel, AbortSignal.timeout(90000)]) : AbortSignal.timeout(90000)
+  plan = await recoverAnalysis(plan, progress, recovery).catch(() => plan)
   const missing = (plan.racks.length ? plan.racks : plan.suggestions?.racks || [])
     .some(r => !r.rackHeight && !r.readHeight)
   const before = plan.rackLegend
-  if (missing && !plan.legendScanned && !plan.sheetHeights?.groups.rack && !plan.heightEvidence?.rack) {
+  if (!recovery.aborted && !scaleEvidence(plan)?.areaEstimate && missing && !plan.legendScanned &&
+      !plan.sheetHeights?.groups.rack && !plan.heightEvidence?.rack) {
     const scan = new AbortController()
     const timer = setTimeout(() => scan.abort(), 25000)
     try {
-      plan = await recoverRackLegend(plan, progress, scan.signal).catch(() => plan)
+      plan = await recoverRackLegend(plan, progress, cancel ? AbortSignal.any([scan.signal, cancel]) : scan.signal).catch(() => plan)
     } finally {
       clearTimeout(timer)
     }
@@ -757,9 +759,16 @@ async function openShared(id, ready = false) {
       '<div class="loader"></div><p id="openStatus" class="muted" role="status">Loading the drawing…</p>',
     )
     const status = $('openStatus')
+    const loading = new AbortController()
+    const skip = document.createElement('button')
+    skip.className = 'link'
+    skip.textContent = 'Skip local scan'
+    skip.onclick = () => { loading.abort(); skip.remove() }
     const item = await readFloor(id, (text) => {
+      if (loading.signal.aborted) return
+      if (!skip.isConnected) status.after(skip)
       status.textContent = 'Checking saved analysis on this device · ' + text
-    })
+    }, loading.signal)
     if (token === loadGeneration && account) {
       openPlan(item.plan, false, item.revision, item.recovered)
       if (pendingLayout(p)) await autoPlan().catch(fail)

@@ -1,7 +1,7 @@
 import { brief, rackStyle, notesOK } from './preferences.mjs'
 import { hosted, hostedRead } from './team.mjs'
 import { online, relayRead, startHost, stopHost } from './relay.mjs'
-import { distance, box, inside } from './engine.mjs'
+import { distance, box, inside, bounds } from './engine.mjs'
 import { readSheetHeights } from './sheet-heights.mjs'
 import { rackRange, mergeLegends, reviewLegend } from './rack-legend.mjs'
 import { validHeight, readingKeys, heightSettings } from './heights.mjs'
@@ -458,7 +458,7 @@ async function tickMeasurements(p, pixels, factor, progress, signal) {
 
 // Reopen previous AI results without issuing another AI request or writing
 // a new shared revision. A teammate still chooses whether to apply the layout.
-export async function recoverAnalysis(p, progress = () => {}) {
+export async function recoverAnalysis(p, progress = () => {}, signal = AbortSignal.timeout(90000)) {
   if (
     !p.image ||
     p.ppm ||
@@ -470,14 +470,7 @@ export async function recoverAnalysis(p, progress = () => {}) {
   )
     return p
   progress('Locating printed spans…')
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 35000)
-  let scan
-  try {
-    scan = await readLocal(p, progress, controller.signal, true)
-  } finally {
-    clearTimeout(timer)
-  }
+  const scan = await readLocal(p, progress, signal, true)
   if (!scan) return p
   const plan = { ...p, references: mergeReferences(p.references || [], scan.references) }
   if (scan.floorTotal) plan.floorTotal = scan.floorTotal
@@ -487,6 +480,40 @@ export async function recoverAnalysis(p, progress = () => {}) {
     plan.rackLegend = mergeLegends(scan.sheetHeights.legend, plan.rackLegend)
   if (scan.boundary) plan.suggestions = { walls: [], racks: [], ...p.suggestions, boundary: scan.boundary }
   return plan
+}
+
+// On a previously analyzed sheet, read the title block before scanning dense
+// racks. The bounding box of the detected floor defines each margin.
+// Retain every available margin so conflicting page totals can be detected.
+export function titleMargins(p, factor) {
+  if (!p.suggestions?.ai || !p.suggestions.boundary?.length || p.planPanel ||
+      p.manualBoundary || p.references?.length || p.scaleHint?.ratio || p.sheetHeights?.multi ||
+      p.variableScale || p.ppm || p.floorTotal) return []
+  const {x,y,w,h} = bounds(p.suggestions.boundary)
+  return [[0,0,p.w,y], [0,y+h,p.w,p.h-y-h], [0,y,x,h], [x+w,y,p.w-x-w,h]]
+    .map(r => r.map(n => Math.round(n * factor)))
+    .filter(([, , width, height]) => width >= 105 && height >= 40)
+}
+
+async function readMargins(p, canvas, factor, progress, signal) {
+  const margins = titleMargins(p, factor)
+  if (!margins.length) return
+  const tile = document.createElement('canvas')
+  tile.width = Math.max(...margins.map(r => r[2]))
+  tile.height = margins.reduce((n,r) => n + r[3] + 24, 0)
+  if (tile.width * tile.height > 0.65 * canvas.width * canvas.height) return
+  const ctx = tile.getContext('2d')
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, tile.width, tile.height)
+  let pos = 0
+  for (const [x,y,w,h] of margins) {
+    ctx.drawImage(canvas, x, y, w, h, 0, pos, w, h)
+    pos += h + 24
+  }
+  const totals = {}
+  const sheetHeights = await scanSheetHeights(tile, progress, signal, true, totals)
+  if (!signal.aborted && totals.floorTotal && !sheetHeights?.multi)
+    return { references: [], labels: [], ...totals, sheetHeights }
 }
 
 export async function readLocal(p, progress, signal, bandsOnly = false) {
@@ -499,8 +526,12 @@ export async function readLocal(p, progress, signal, bandsOnly = false) {
   canvas.height = Math.round(p.h * factor)
   const ctx = canvas.getContext('2d')
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
   if (signal.aborted) return null
+  if (bandsOnly) {
+    const margin = await readMargins(p, canvas, factor, progress, signal)
+    if (margin || signal.aborted) return margin
+  }
+  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
   if (!p.ppm && !p.variableScale && !p.suggestions?.enclosed) {
     const scan = await tickMeasurements(p, pixels, factor, progress, signal)
     if (scan) return scan
