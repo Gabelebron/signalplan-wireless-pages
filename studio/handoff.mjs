@@ -4,7 +4,6 @@ import { sharedRead } from './projects.mjs'
 import { esc, btn, note } from './ui.mjs'
 import { takeoff } from './takeoff.mjs'
 import { openPdf } from './imports.mjs'
-import { download } from './storage.mjs'
 import { editions, verifyGuide, guidePath, encodeGuide, readGuide, summarize } from './vendor-guide.mjs'
 
 export function installGuides({ modal, dialog, current }) {
@@ -74,6 +73,7 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
       (r.aps ? r.aps + (r.aps === 1 ? ' AP' : ' APs') : 'No applied APs') + '</small></label>').join('') +
     '</div><div id="jobInfo" role="status"></div><div class="handoffActions">' +
     btn('export','ArrowLeft','Export options','ghost') +
+    '<button id="openJob" disabled>Open PDF</button>' +
     '<button class="primary" id="getJob" disabled>Download PDF</button></div>' +
     '<div id="guideView" hidden><div class="handoffNav"><button id="priorPage">Previous</button>' +
     '<select aria-label="Preview page" id="whichPage"></select><button id="nextPage">Next</button></div>' +
@@ -84,13 +84,15 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
   const select = find('#whichPage'), back = find('#priorPage'), next = find('#nextPage')
   const active = () => current() && owner === account && root.isConnected
   const boxes = [...root.querySelectorAll('input')]
-  let generation = 0, pdf, bytes, task, paint = 0, chosen = []
+  const open = find('#openJob')
+  let generation = 0, pdf, report, task, paint = 0, chosen = []
   const release = () => {
     paint++
     task?.cancel()
     task = null
     pdf?.destroy?.().catch(() => {})
-    pdf = bytes = null
+    pdf = report = null
+    open.disabled = save.disabled = true
   }
   const cleanup = () => {
     if (active()) return
@@ -136,17 +138,29 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
   select.onchange = () => display(+select.value)
   back.onclick = () => display(+select.value - 1)
   next.onclick = () => display(+select.value + 1)
-  save.onclick = () => {
-    if (!active() || !bytes) return
+  function deliver(inTab) {
+    if (!active() || !report) return
     try {
       checkRevision()
-      download({ name: (chosen.length === 1 ? chosen[0].title : base.name).slice(0, 140) },
-        'cabling-handoff.pdf', bytes, 'application/pdf')
+      const link = document.createElement('a')
+      const url = URL.createObjectURL(report)
+      link.href = url
+      if (inTab) {
+        link.target = '_blank'
+        link.rel = 'noopener noreferrer'
+      } else link.download = report.name
+      root.append(link)
+      try { link.click() } finally {
+        link.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 60000)
+      }
     } catch (e) {
-      save.disabled = true
+      open.disabled = save.disabled = true
       info.innerHTML = note(esc(e.message), 'warn')
     }
   }
+  open.onclick = () => deliver(true)
+  save.onclick = () => deliver(false)
   // The compiled bytes are both the review and the download. Cancel stale
   // previews on a scope change, close, sign-out or replacement of the modal.
   const guides = new Map()
@@ -155,7 +169,7 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
     const id = ++generation
     const live = () => id === generation && active()
     release()
-    view.hidden = save.disabled = true
+    view.hidden = true
     const selected = boxes.filter(b => b.checked).map(b => choices[+b.value])
     if (!selected.length) {
       info.innerHTML = note(hasLayout ? 'Select at least one map.' : 'Place APs or apply a layout before exporting. A preview alone is not saved.', 'warn')
@@ -203,10 +217,11 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
       const file = await vendorPdf(floors, guides.get(key))
       if (!live()) return
       checkRevision()
-      bytes = file
-      save.disabled = false
+      const title = chosen.length === 1 ? chosen[0].title : base.name
+      report = new File([file], handoffName(title), { type: 'application/pdf' })
+      open.disabled = save.disabled = false
       find('#jobProgress').textContent = 'Avantor vendor standards · Numbered plans · Installation records'
-      const result = await openPdf(new Blob([file], { type: 'application/pdf' }))
+      const result = await openPdf(report)
       if (!live()) { await result.destroy?.(); return }
       pdf = result
       const fields = []
@@ -223,9 +238,14 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
       view.hidden = false
       await display(entry.pages + 1)
     } catch (e) {
-      if (live()) info.innerHTML = note(bytes ? 'Preview unavailable. Download to review the PDF.' : esc(e.message || 'Could not build the handoff.'), 'warn')
+      if (live()) info.innerHTML = note(report ? 'Preview unavailable. Open or download the PDF to review it.' : esc(e.message || 'Could not build the handoff.'), 'warn')
     }
   }
   for (const b of boxes) b.onchange = refresh
   await refresh()
+}
+
+export function handoffName(title) {
+  const safe = String(title || '').normalize('NFC').replace(/[^\p{L}\p{M}\p{N} _()-]+/gu, ' ').replace(/\s+/g, ' ').trim()
+  return (Array.from(safe).slice(0, 70).join('').trim() || 'SignalPlan') + ' - Cabling handoff.pdf'
 }

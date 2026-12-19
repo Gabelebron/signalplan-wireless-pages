@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { takeoff } from '../studio/takeoff.mjs'
 import { sample } from '../studio/sample.mjs'
-import { reviewMaps } from '../studio/handoff.mjs'
+import { handoffName, reviewMaps } from '../studio/handoff.mjs'
 import { editions, guidePath, verifyGuide, readGuide, summarize } from '../studio/vendor-guide.mjs'
 import { compileHandoff, vendorPdf } from '../studio/cabler.mjs'
 import { PDFDocument } from '../studio/vendor/pdf-lib.mjs'
@@ -50,6 +50,12 @@ test('scope starts with the open floor, never includes trash or adjacent project
   assert.throws(() => reviewMaps(plan, 3, records), /changed/)
   assert.throws(() => reviewMaps(plan, 4, []), /changed/)
   assert.equal(reviewMaps(plan, 0, records).length,1)
+})
+
+test('handoff downloads use a clean PDF filename even with long or multilingual job names', () => {
+  assert.equal(handoffName('  서울 / Lab: 21*   '), '서울 Lab 21 - Cabling handoff.pdf')
+  assert.equal(handoffName('../ '), 'SignalPlan - Cabling handoff.pdf')
+  assert.equal(handoffName('x'.repeat(300)), 'x'.repeat(70) + ' - Cabling handoff.pdf')
 })
 
 test('guide loading fails closed on a missing or replaced template', async () => {
