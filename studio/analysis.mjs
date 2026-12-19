@@ -7,6 +7,8 @@ import { rackRange, mergeLegends, reviewLegend } from './rack-legend.mjs'
 import { validHeight, readingKeys, heightSettings } from './heights.mjs'
 import { printedRegions, regionSheet, regionLabel } from './regions.mjs'
 import { dimensionBands, numberSheet, bandAt } from './bands.mjs'
+import { perimeterRules, perimeterSheet, perimeterRefs } from './perimeter.mjs'
+import { sheetTotal, totalAreaLabel } from './area-scale.mjs'
 import { usableBoundary, shadedFloor } from './shading.mjs'
 import {
   parseLength,
@@ -245,7 +247,7 @@ export function observations(p, raw) {
   }
 }
 
-async function recognize(source, progress, signal, regions, heightLines, heightWords, legendOnly = false) {
+async function recognize(source, progress, signal, regions, heightLines, heightWords, legendOnly = false, totals) {
   const { default: OCR } = await import('./ocr/tesseract.esm.min.js')
   const asset = (file) => new URL('./studio/ocr/' + file, document.baseURI).href
   let pass,
@@ -271,12 +273,31 @@ async function recognize(source, progress, signal, regions, heightLines, heightW
     stop = () => resolve(null)
   })
   signal.addEventListener('abort', stop, { once: true })
+  const areaLines = []
+  const recognizeLines = async canvas => {
+    const result = await Promise.race([worker.recognize(canvas, {}, { blocks: true, text: true }), stopped])
+    return (result?.data?.blocks || []).flatMap(b => (b.paragraphs || []).flatMap(p => p.lines || []))
+  }
   try {
     if (signal.aborted) return []
     await worker.setParameters({ tessedit_pageseg_mode: OCR.PSM.SPARSE_TEXT })
+    if (regions?.rules) {
+      pass = 'Verifying exterior dimensions'
+      for (const scale of [1, 1.25, 2]) {
+        if (signal.aborted) return []
+        const tile = document.createElement('canvas')
+        tile.width = source.width * scale
+        tile.height = source.height * scale
+        tile.getContext('2d').drawImage(source, 0, 0, tile.width, tile.height)
+        const lines = await recognizeLines(tile)
+        const refs = perimeterRefs(regions.rules, lines, scale)
+        if (refs.length) return refs
+      }
+      return []
+    }
     for (const rotated of regions || legendOnly ? [false] : [false, true]) {
       if (signal.aborted) break
-      pass = legendOnly ? 'Reading rack legends' : regions
+      pass = legendOnly ? 'Reading legends and floor totals' : regions
         ? 'Reading dimension lines'
         : rotated
           ? 'Step 2 of 2 · Reading vertical labels'
@@ -299,6 +320,8 @@ async function recognize(source, progress, signal, regions, heightLines, heightW
         for (const paragraph of block.paragraphs || [])
           for (const line of paragraph.lines || []) {
             const words = line.words || []
+            if (totals && !rotated && words.length)
+              areaLines.push({ text: words.map(w => w.text).join(' '), box: line.bbox })
             if (!rotated && heightWords)
               for (const { text, confidence, bbox } of words)
                 heightWords.push({ str: text, confidence, bbox })
@@ -351,15 +374,46 @@ async function recognize(source, progress, signal, regions, heightLines, heightW
             }
           }
     }
+    if (totals && !signal.aborted && !totals.floorTotal) {
+      const reading = sheetTotal(areaLines.map(l => l.text), 'OCR')
+      const hit = reading && areaLines.find(l => totalAreaLabel(l.text))
+      if (hit?.box) {
+        // Confirm the number and units in a separately enlarged crop. The
+        // full-sheet pass often gives comma-separated values a low score.
+        const { x0, y0, x1, y1 } = hit.box
+        const w = x1 - x0 + 50, h = y1 - y0 + 22
+        const tile = document.createElement('canvas')
+        tile.width = w * 2
+        tile.height = h * 2
+        const ctx = tile.getContext('2d')
+        ctx.fillStyle = '#fff'
+        ctx.fillRect(0, 0, tile.width, tile.height)
+        ctx.drawImage(source, x0 - 25, y0 - 11, w, h, 0, 0, tile.width, tile.height)
+        pass = 'Verifying total floor area'
+        const lines = await recognizeLines(tile)
+        const check = sheetTotal(lines.map(l => l.words.map(w => w.text).join(' ')), 'OCR')
+        if (!signal.aborted && check?.value === reading.value && check.unit === reading.unit)
+          totals.floorTotal = reading
+      }
+    }
   } finally {
     signal.removeEventListener('abort', stop)
     await worker.terminate()
   }
   return labels
 }
-export async function scanSheetHeights(canvas, progress, signal, legendOnly = false) {
+export async function scanExterior(page, canvas, ratio, progress, signal) {
+  const rules = perimeterRules(canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height))
+  if (new Set(rules.map(r => r.vertical)).size < 2 || signal.aborted) return []
+  progress('Enlarging small dimension labels from the PDF…')
+  const tiles = await perimeterSheet(page, ratio, rules, signal)
+  if (tiles && !signal.aborted) return recognize(tiles, progress, signal, { rules })
+  return []
+}
+
+export async function scanSheetHeights(canvas, progress, signal, legendOnly = false, totals) {
   const lines = [], words = []
-  await recognize(canvas, progress, signal, null, lines, words, legendOnly)
+  await recognize(canvas, progress, signal, null, lines, words, legendOnly, totals)
   if (signal.aborted) return
   return readSheetHeights(lines, 'OCR', new Set(), words)
 }
@@ -416,9 +470,21 @@ export async function recoverAnalysis(p, progress = () => {}) {
   )
     return p
   progress('Locating printed spans…')
-  const scan = await readLocal(p, progress, new AbortController().signal, true)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 35000)
+  let scan
+  try {
+    scan = await readLocal(p, progress, controller.signal, true)
+  } finally {
+    clearTimeout(timer)
+  }
   if (!scan) return p
   const plan = { ...p, references: mergeReferences(p.references || [], scan.references) }
+  if (scan.floorTotal) plan.floorTotal = scan.floorTotal
+  if (scan.legendScanned) plan.legendScanned = true
+  if (scan.sheetHeights && !plan.sheetHeights) plan.sheetHeights = scan.sheetHeights
+  else if (scan.sheetHeights?.legend && !scan.sheetHeights.multi && !plan.sheetHeights?.legend)
+    plan.rackLegend = mergeLegends(scan.sheetHeights.legend, plan.rackLegend)
   if (scan.boundary) plan.suggestions = { walls: [], racks: [], ...p.suggestions, boundary: scan.boundary }
   return plan
 }
@@ -439,7 +505,15 @@ export async function readLocal(p, progress, signal, bandsOnly = false) {
     const scan = await tickMeasurements(p, pixels, factor, progress, signal)
     if (scan) return scan
   }
-  if (bandsOnly || signal.aborted) return null
+  if (signal.aborted) return null
+  if (bandsOnly) {
+    if (p.floorTotal || p.planPanel || p.manualBoundary || !p.suggestions?.ai ||
+        !p.suggestions.boundary || p.references?.length || p.scaleHint?.ratio || p.sheetHeights?.multi) return null
+    const totals = {}
+    const sheetHeights = await scanSheetHeights(canvas, progress, signal, true, totals)
+    if (signal.aborted) return null
+    return { references: [], labels: [], ...totals, sheetHeights, legendScanned: true }
+  }
   const raster = drawingMask(pixels)
   if (p.suggestions?.enclosed && factor === 1 && !signal.aborted) {
     progress('Locating dimension lines inside the floor…')
@@ -455,7 +529,9 @@ export async function readLocal(p, progress, signal, bandsOnly = false) {
   }
   if (signal.aborted) return null
   const lines = [], words = []
-  const labels = await recognize(canvas, progress, signal, null, lines, words)
+  const totals = {}
+  const labels = await recognize(canvas, progress, signal, null, lines, words, false,
+    p.floorTotal || p.planPanel ? undefined : totals)
   if (signal.aborted) return null
   const references = readDimensions(raster, labels, 'OCR')
   for (const r of references)
@@ -463,5 +539,5 @@ export async function readLocal(p, progress, signal, bandsOnly = false) {
       q.x /= factor
       q.y /= factor
     }
-  return { references, sheetHeights: readSheetHeights(lines, 'OCR', new Set(), words), labels: [...new Set(labels.map((t) => t.label))].slice(0, 30) }
+  return { references, ...totals, legendScanned: true, sheetHeights: readSheetHeights(lines, 'OCR', new Set(), words), labels: [...new Set(labels.map((t) => t.label))].slice(0, 30) }
 }

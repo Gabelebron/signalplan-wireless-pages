@@ -1,5 +1,6 @@
 import { bounds, clamp, rectPoints, defaults, materials, models, validOutline, distance } from './engine.mjs'
 import { analyzeSheet, applyDrawingEvidence, sheetFeatures } from './sheet.mjs'
+import { sheetTotal } from './area-scale.mjs'
 import { validate } from './schema.mjs'
 export { validate, limits } from './schema.mjs'
 
@@ -248,7 +249,7 @@ export async function openPdf(file) {
     globalThis.SIGNALPLAN_WORKER || new URL('./pdf.worker.min.mjs', document.baseURI).href
   return pdf.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise
 }
-export async function mapFile(file, doc, pageNumber = 1, scanDetails) {
+export async function mapFile(file, doc, pageNumber = 1, scanDetails, scanPerimeter) {
   let canvas = document.createElement('canvas'),
     ctx = canvas.getContext('2d', { alpha: false })
   let scale = null,
@@ -265,10 +266,18 @@ export async function mapFile(file, doc, pageNumber = 1, scanDetails) {
     scale = scaleFromText(content.items.map((t) => t.str).join(' '), ratio)
     scale.pxPerPoint = ratio
     sheet = analyzeSheet(canvas, content.items, viewport)
+    if (!sheet.frame) {
+      sheet.floorTotal = sheetTotal(content.items.map(t => t.str || ''), 'PDF')
+      if (scanPerimeter && !sheet.references.length && !scale.ratio && !sheet.sheetHeights?.multi &&
+          !/variable|multiple/i.test(scale.warning || '')) {
+        const refs = await scanPerimeter(page, canvas, ratio)
+        if (refs?.length) sheet.references = refs
+      }
+    }
     // A vector caption may be paired with raster elevations. Read them
     // while the full page is available. Only the crop becomes a shared image.
     if (scanDetails && !sheet.sheetHeights?.legend && !sheet.sheetHeights?.groups.rack) {
-      const readings = await scanDetails(canvas, !sheet.frame)
+      const readings = await scanDetails(canvas, !sheet.frame, sheet.frame ? undefined : sheet)
       if (readings && !sheet.sheetHeights) sheet.sheetHeights = readings
       else if (readings?.legend && !readings.multi) sheet.rackLegend = readings.legend
       sheet.legendScanned = readings !== undefined
@@ -294,10 +303,11 @@ export async function mapFile(file, doc, pageNumber = 1, scanDetails) {
   p.image = canvas.toDataURL('image/jpeg', 0.94)
   p.scaleHint = scale
   if (sheet) applyDrawingEvidence(p, sheet)
+  if (sheet?.floorTotal) p.floorTotal = sheet.floorTotal
   if (sheet?.rackLegend) p.rackLegend = sheet.rackLegend
   if (sheet?.legendScanned) p.legendScanned = true
   if (!doc && scanDetails) {
-    const readings = await scanDetails(canvas, true)
+    const readings = await scanDetails(canvas, true, p)
     if (readings) p.sheetHeights = readings
     if (readings !== undefined) p.legendScanned = true
   }

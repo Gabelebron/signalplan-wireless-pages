@@ -50,6 +50,7 @@ import {
   disconnect,
   readAI,
   readLocal,
+  scanExterior,
   scanSheetHeights,
   recoverAnalysis,
   recoverRackLegend,
@@ -402,7 +403,7 @@ function paint() {
   map.dataset.tool = s.tool
   const hints = {
     scale:
-      !s.pending.length && p.references?.length
+      !s.pending.length && (p.references?.length || scaleEvidence(p)?.areaEstimate)
         ? ''
         : s.pending.length === 2
           ? 'Enter the distance in the side panel'
@@ -626,7 +627,7 @@ function calculateInBackground(plan, signal) {
       }
     }
     try {
-      worker = new Worker(new URL('./placement-worker.mjs?v=28', import.meta.url), { type: 'module' })
+      worker = new Worker(new URL('./placement-worker.mjs?v=29', import.meta.url), { type: 'module' })
       signal.addEventListener('abort', cancel, { once: true })
       worker.onmessage = ({ data }) => finish(data.layout, data.error)
       worker.onerror = (e) => {
@@ -1107,12 +1108,12 @@ async function createImport(job, name) {
           importStatus(saved.length + 1 + ' of ' + entries.length + ' · ' + label + ' · ' + text, true)
       }
       status('Checking measurements on this device…')
-      const scanDetails = async (canvas, legendOnly = false) => {
+      const scanDetails = async (canvas, legendOnly = false, totals) => {
         if (!current()) return
         job.ocr = new AbortController()
         progress.innerHTML = btn('skipScan', 'ArrowRight', 'Skip height scan', 'link')
         try {
-          const readings = await scanSheetHeights(canvas, status, job.ocr.signal, legendOnly)
+          const readings = await scanSheetHeights(canvas, status, job.ocr.signal, legendOnly, totals)
           if (!job.ocr.signal.aborted) return readings || null
         } catch {
           // The original can be checked again from Drawing after import.
@@ -1121,7 +1122,21 @@ async function createImport(job, name) {
           progress.innerHTML = ''
         }
       }
-      const plan = file.copy || (await mapFile(file.file, file.doc, page, scanDetails))
+      const scanPerimeter = async (pdfPage, canvas, ratio) => {
+        if (!current()) return
+        job.ocr = new AbortController()
+        progress.innerHTML = btn('skipScan', 'ArrowRight', 'Skip dimension scan', 'link')
+        try {
+          return await scanExterior(pdfPage, canvas, ratio, status, job.ocr.signal)
+        } catch {
+          // A PDF renderer can reject a detail window. Keep the normal scan available.
+          return []
+        } finally {
+          job.ocr = null
+          progress.innerHTML = ''
+        }
+      }
+      const plan = file.copy || (await mapFile(file.file, file.doc, page, scanDetails, scanPerimeter))
       if (!current()) return
       assignMap(plan, name, label, group)
       if (!file.copy) {
@@ -1168,6 +1183,8 @@ async function createImport(job, name) {
 }
 
 function mergeMeasurements(plan, result, local) {
+  if (result.floorTotal && !plan.floorTotal && !plan.planPanel) plan.floorTotal = result.floorTotal
+  if (result.legendScanned) plan.legendScanned = true
   if (!plan.sheetHeights && result.sheetHeights?.source === 'OCR') plan.sheetHeights = result.sheetHeights
   else if (result.sheetHeights?.legend && !result.sheetHeights.multi && !plan.sheetHeights?.legend)
     plan.rackLegend = mergeLegends(result.sheetHeights.legend, plan.rackLegend)
@@ -1343,13 +1360,16 @@ async function analyzePlan(ai) {
       !readyForPreview(p) &&
       (p.suggestions?.enclosed ||
         result.references.some((r) => r.assumed) ||
-        !readyForPreview({ ...p, references: result.references }))
+        !readyForPreview({ ...p, references: mergeReferences(p.references || [], result.references),
+          suggestions: result.suggestions }))
     ) {
       progress('Cross-checking printed lengths on this device…')
       const hasRead = p.references?.some((r) => r.origin === 'OCR')
       const scan = await readLocal(p, progress, controller.signal, hasRead).catch(() => null)
       if (p !== start || controller.signal.aborted || !$('scanStatus') || !modal.open) return
       if (scan) {
+        if (scan.floorTotal) result.floorTotal = scan.floorTotal
+        if (scan.legendScanned) result.legendScanned = true
         if (scan.sheetHeights) result.sheetHeights = scan.sheetHeights
         result.references = mergeReferences(scan.references, result.references)
         if (scan.boundary && !result.suggestions.boundary) result.suggestions.boundary = scan.boundary
@@ -1357,7 +1377,7 @@ async function analyzePlan(ai) {
       }
     }
     const rows = result.suggestions?.racks?.length ? result.suggestions.racks : p.racks
-    if (ai && !p.legendScanned && !result.sheetHeights?.legend && rows.length &&
+    if (ai && !p.legendScanned && !result.legendScanned && !result.sheetHeights?.legend && rows.length &&
         !p.sheetHeights?.groups.rack && !p.sheetHeights?.legend) {
       const recovered = await recoverRackLegend(p, progress, controller.signal).catch(() => p)
       if (p !== start || controller.signal.aborted || !$('scanStatus') || !modal.open) return
@@ -1389,6 +1409,7 @@ async function analyzePlan(ai) {
       !geometry &&
       !result.review?.length &&
       !result.labels?.length &&
+      !result.floorTotal &&
       !result.sheetHeights
     ) {
       if (ai)
@@ -1707,6 +1728,7 @@ async function action(cmd) {
     case 'adoptScale':
     case 'singleScale': {
       const evidence = scaleEvidence(p)
+      if (evidence?.areaEstimate) return setScale(evidence.ppm, evidence.source)
       const ref = evidence.refs[s.refIndex]
       const one = id === 'singleScale'
       if (!one && evidence.conflict) return
@@ -2456,3 +2478,39 @@ function watchConnectivity() {
   })
 }
 listen(init).catch(() => showSignIn('Sign-in is unavailable. Check your connection and reload.', false))
+
+// Long-running bid sessions may span multiple deployments. Poll only the
+// public shell, without the project URL. Never reload a working tab.
+const release = $('release')
+const build = Number(new URL(import.meta.url).searchParams.get('v'))
+let lastCheck = 0, dismissed = false, available = 0
+async function checkRelease() {
+  if (!build || !release || dismissed || document.hidden || !account ||
+      Date.now() - lastCheck < 300000 || !navigator.onLine) return
+  lastCheck = Date.now()
+  try {
+    const response = await fetch('./index.html', { cache: 'no-store', referrerPolicy: 'no-referrer' })
+    if (!response.ok) return
+    const version = Number((await response.text()).match(/src="\.\/studio\/app\.mjs\?v=(\d+)"/)?.[1])
+    if (version <= build || !Number.isSafeInteger(version) || dismissed) return
+    available = version
+    release.hidden = false
+    release.querySelector('a').href = latestLink()
+  } catch { /* A version check never affects drawing or team sync. */ }
+}
+function latestLink() {
+  const link = new URL(location.href)
+  link.searchParams.set('v', String(available))
+  return link.href
+}
+if (release) {
+  release.querySelector('button').onclick = () => { dismissed = release.hidden = true }
+  release.querySelector('a').onclick = e => {
+    if (writing || pendingWrite || failure || switching || s.pending.length || activeScan || drag) {
+      e.preventDefault()
+      notify('Finish the edit and check the shared save before opening the update.')
+    } else e.currentTarget.href = latestLink()
+  }
+  document.addEventListener('visibilitychange', checkRelease)
+  setInterval(checkRelease, 300000)
+}

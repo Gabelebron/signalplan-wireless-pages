@@ -2,7 +2,7 @@ import { mountProfile, trialHeights } from './heights.mjs?v=28'
 import { fromFeet, inFeet } from './units.mjs'
 import { balanceSpacing } from './balance.mjs?v=28'
 import { compareCounts } from './counts.mjs?v=28'
-import { scaleEvidence } from './dimensions.mjs'
+import { scaleEvidence } from './dimensions.mjs?v=29'
 import { radio, equipment, editEquipment, optimize, cable, checkAll, survey } from './engine.mjs?v=28'
 
 export function featureSelection(p) {
@@ -56,7 +56,7 @@ export function prepareLayout(p, selection, goal) {
   if (goal === 'dual' || goal === 'single') plan.cfg = { ...plan.cfg, redundancy: goal }
   if (!plan.ppm) {
     const ev = scaleEvidence(p)
-    if (!ev?.canPreview) return null
+    if (!ev?.canPreview || (ev.areaEstimate && plan.outline !== p.suggestions?.boundary)) return null
     plan.ppm = ev.ppm
     plan.source = ev.source
   }

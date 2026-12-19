@@ -1,6 +1,7 @@
 import { validHeight, validChoice, readingKeys } from './heights.mjs'
 import { validSheetHeights } from './sheet-heights.mjs'
 import { validLegend, reviewLegend } from './rack-legend.mjs'
+import { validTotal } from './area-scale.mjs'
 import { validId } from './maps.mjs'
 import { defaults, materials, models, validOutline, distance } from './engine.mjs'
 import { checkDesign, notesOK } from './preferences.mjs'
@@ -111,6 +112,7 @@ export function validate(p) {
     )
   if (p.notice !== undefined) assert(typeof p.notice === 'string' && p.notice.length <= 600)
   if (p.manualBoundary !== undefined) assert(typeof p.manualBoundary === 'boolean')
+  if (p.floorTotal !== undefined) assert(validTotal(p.floorTotal))
   if (p.references)
     list(
       p.references,

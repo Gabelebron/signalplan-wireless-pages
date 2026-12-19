@@ -1157,6 +1157,22 @@ summary {
   transform: translate(-50%, 0);
   opacity: 1;
 }
+#release:not([hidden]) {
+  position: fixed;
+  z-index: 9;
+  bottom: 16px;
+  left: 16px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 10px 8px 14px;
+  border-radius: 9px;
+  color: white;
+  background: #142942;
+  font-size: 13px;
+  line-height: 1.6;
+}
+#release a { color: #96f0ff; margin: 0 6px; }
+#release button { background: transparent; border: 0; color: white; padding: 2px 7px; font-size: 18px; }
+@media print { #release:not([hidden]) { display: none; } }
 #paper {
   display: none;
 }

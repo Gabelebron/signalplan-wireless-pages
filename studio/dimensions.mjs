@@ -1,5 +1,6 @@
 import { distance, inside } from './engine.mjs'
 import { fromFeet } from './units.mjs'
+import { areaScale } from './area-scale.mjs'
 
 // Require a length unit. Drawing IDs, areas, grid numbers, ratios and room numbers are not lengths.
 export function parseLength(label) {
@@ -300,6 +301,7 @@ export function mergeReferences(...sources) {
   return uniqueReferences(sources.flat().sort((a, b) => priority(a) - priority(b)))
 }
 export function scaleEvidence(p) {
+  if (!p.references?.length) return areaScale(p)
   const refs = (p.references || []).map((r) => ({
     ...r,
     span: distance(r.a, r.b),

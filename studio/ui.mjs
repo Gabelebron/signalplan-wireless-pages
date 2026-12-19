@@ -361,7 +361,9 @@ function setupPanel(p, s) {
       ? sizeText({ ...p, ppm: p.ppm || suggested, outline: p.suggestions?.boundary || p.outline })
       : ''
   const hint =
-    (evidence?.assumed && ready) || /assumes millimeters/i.test(p.source)
+    evidence?.areaEstimate
+      ? esc(evidence.source) + '. Check that the outline covers the same floor as the printed total.'
+      : (evidence?.assumed && ready) || /assumes millimeters/i.test(p.source)
       ? 'Assumes millimeters. Check a printed distance before applying the layout.'
       : printed
         ? 'Printed scale 1:' + p.scaleHint.ratio + ' · Verify the sheet size before using this estimate.'
@@ -370,7 +372,7 @@ function setupPanel(p, s) {
             ? esc(p.source)
             : 'Estimated size · verify a known length'
           : hasAnalysis(p)
-            ? 'One known distance is needed to place APs. Choose Set scale and click both ends of that distance.'
+            ? 'One known distance or the outlined floor area is needed. Choose Set scale to enter either one.'
             : 'You can mark rooms now. Use AI to look for dimensions or enter one known length.'
   const rooms = p.rooms
     .map((r, i) =>
@@ -419,7 +421,7 @@ function nextStep(p, s) {
     title = hasAnalysis(p) ? 'AI finished · Scale needed' : 'Confirm one distance'
     text = hasAnalysis(p)
       ? (findings(p) ? findings(p) + '. ' : '') +
-        'AP placement is paused. Click both ends of a known distance, enter the length in feet, then choose Use distance. Your analysis is saved.'
+        'AP placement is paused. Your analysis is saved. Click both ends of a known distance and enter its length, or choose Square feet and enter the outlined floor area.'
       : p.references?.length
         ? 'Choose a printed length and check its endpoints. That gives SignalPlan the distance needed for APs and cable runs.'
         : 'Click both ends of a known distance on the map, enter the length in feet, then choose Use distance.'
@@ -719,6 +721,11 @@ function scaleCard(p, s) {
   if (!ev) return ''
   const { refs, group, ppm, conflict, blocked } = ev
   const size = sizeText({ ...p, ppm, outline: p.suggestions?.boundary || p.outline })
+  if (ev.areaEstimate) return `<div class="evidence">
+    <div class="captionRow">${icon('ScanSearch', 16)} Printed floor area</div>
+    <h3>${esc(ev.source)}</h3><strong>${size}</strong>
+    <p>Check that the boundary covers the entire stated floor. This estimate assumes the same scale in both directions. Verify a known distance before installation.</p>
+    ${btn('adoptScale', 'Ruler', 'Apply area estimate only', 'link')}</div>`
   const multiple = group.length > 1
   const match = multiple
     ? `${group.length} matching ${group.every((r) => r.origin === 'PDF') ? 'PDF ' : ''}dimensions`
@@ -784,7 +791,7 @@ function scalePanel(p, s) {
       ${btn('ocr', 'ScanSearch', 'Read labels on this device', 'wide')}
       <p class="muted">${s.readNote ? esc(s.readNote) : 'Use local scanning for images. AI can also suggest walls, racks and labeled closets.'}</p></div>`
           : '') +
-        (p.scaleHint?.ratio || p.ppm || !p.references?.length
+        (p.scaleHint?.ratio || p.ppm || (!p.references?.length && !scaleEvidence(p)?.areaEstimate)
           ? sect(
               'Drawing scale',
               (p.ppm ? row('Current size', sizeText(p)) + row('Source', esc(p.source)) : '') +
@@ -879,7 +886,9 @@ function detections(p, s) {
                     ' · keep coverage',
                 )
               : '') +
-            (a.boundary ? toggle('useBoundary', 'Proposed floor boundary') : '') +
+            (a.boundary ? scaleEvidence(p)?.areaEstimate
+              ? note('The area estimate uses the proposed perimeter. Set a known distance to use a different outline.')
+              : toggle('useBoundary', 'Proposed floor boundary') : '') +
             (a.rooms?.length
               ? toggle(
                   'useRooms',
@@ -891,7 +900,7 @@ function detections(p, s) {
               : '') +
             `<p class="muted">Apply the marks you want, then select any of them to change the loss or remove it.</p>` +
             btn('tool:outline', 'Pentagon', 'Trace coverage area', 'wide') +
-            (readyForPreview(p) ? btn('featuresOnly', 'Check', 'Apply features only', 'wide') : '') +
+            (readyForPreview(p) && !scaleEvidence(p)?.areaEstimate ? btn('featuresOnly', 'Check', 'Apply features only', 'wide') : '') +
             btn('skipDetect', 'X', 'Skip suggestions', 'wide'),
         ),
     ) +

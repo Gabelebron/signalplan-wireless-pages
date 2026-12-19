@@ -12,30 +12,32 @@
       name="description"
       content="Design a wireless floor plan, review AP coverage and estimate copper cable runs to your MDFs and IDFs."
     />
-    <link rel="stylesheet" href="./studio/studio.css?v=28" />
+    <link rel="stylesheet" href="./studio/studio.css?v=29" />
     <script type="importmap">
       {
         "imports": {
           "./assets/index-Dtf3ST1U.js": "./studio/preload.mjs",
           "./studio/rack-legend.mjs": "./studio/rack-legend.mjs?v=28",
+          "./studio/area-scale.mjs": "./studio/area-scale.mjs?v=29",
+          "./studio/perimeter.mjs": "./studio/perimeter.mjs?v=29",
           "./studio/sheet-heights.mjs": "./studio/sheet-heights.mjs?v=28",
           "./studio/heights.mjs": "./studio/heights.mjs?v=28",
           "./studio/height-ui.mjs": "./studio/height-ui.mjs?v=28",
-          "./studio/preview.mjs": "./studio/preview.mjs?v=27",
+          "./studio/preview.mjs": "./studio/preview.mjs?v=29",
           "./studio/counts.mjs": "./studio/counts.mjs?v=28",
           "./studio/balance.mjs": "./studio/balance.mjs?v=28",
-          "./studio/planning.mjs": "./studio/planning.mjs?v=28",
+          "./studio/planning.mjs": "./studio/planning.mjs?v=29",
           "./studio/shading.mjs": "./studio/shading.mjs?v=15",
           "./studio/bands.mjs": "./studio/bands.mjs?v=15",
-          "./studio/dimensions.mjs": "./studio/dimensions.mjs?v=15",
+          "./studio/dimensions.mjs": "./studio/dimensions.mjs?v=29",
           "./studio/regions.mjs": "./studio/regions.mjs?v=13",
           "./studio/footprint.mjs": "./studio/footprint.mjs?v=13",
           "./studio/sheet.mjs": "./studio/sheet.mjs?v=22",
           "./studio/catalog.mjs": "./studio/catalog.mjs?v=14",
           "./studio/projects.mjs": "./studio/projects.mjs?v=22",
           "./studio/relay.mjs": "./studio/relay.mjs?v=13",
-          "./studio/schema.mjs": "./studio/schema.mjs?v=28",
-          "./studio/analysis.mjs": "./studio/analysis.mjs?v=28",
+          "./studio/schema.mjs": "./studio/schema.mjs?v=29",
+          "./studio/analysis.mjs": "./studio/analysis.mjs?v=29",
           "./studio/engine.mjs": "./studio/engine.mjs?v=28",
           "./studio/preferences.mjs": "./studio/preferences.mjs?v=28",
           "./studio/design.mjs": "./studio/design.mjs?v=21",
@@ -44,16 +46,16 @@
           "./studio/firebase-sdk.mjs": "./studio/firebase-sdk.mjs?v=13",
           "./studio/team.mjs": "./studio/team.mjs?v=22",
           "./backend/engineering.mjs": "./backend/engineering.mjs?v=21",
-          "./studio/imports.mjs": "./studio/imports.mjs?v=28",
+          "./studio/imports.mjs": "./studio/imports.mjs?v=29",
           "./studio/maps.mjs": "./studio/maps.mjs?v=14",
-          "./studio/map.mjs": "./studio/map.mjs?v=28",
-          "./studio/ui.mjs": "./studio/ui.mjs?v=28",
+          "./studio/map.mjs": "./studio/map.mjs?v=29",
+          "./studio/ui.mjs": "./studio/ui.mjs?v=29",
           "./studio/sample.mjs": "./studio/sample.mjs?v=13",
           "./studio/storage.mjs": "./studio/storage.mjs?v=28"
         }
       }
     </script>
-    <script type="module" src="./studio/app.mjs?v=28"></script>
+    <script type="module" src="./studio/app.mjs?v=29"></script>
   </head>
   <body>
     <section id="login" aria-labelledby="signTitle">
@@ -175,6 +177,10 @@
       accept=".png,.jpg,.jpeg,.webp,.pdf,.json,image/png,image/jpeg,image/webp,application/pdf,application/json"
     />
     <div id="toast" role="status" aria-live="polite"></div>
+    <div id="release" hidden role="status">SignalPlan update available.
+      <a target="_blank" rel="noopener">Open latest in a new tab</a>
+      <button type="button" aria-label="Dismiss update">×</button>
+    </div>
     <div id="paper"></div>
     <noscript>SignalPlan needs JavaScript enabled to display the interactive planning tools.</noscript>
   </body>

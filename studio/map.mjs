@@ -40,7 +40,7 @@ export function heatImage(s, t) {
 // enough space for their labels on full-sheet plans and printed maps.
 export const dimensionPad = 40
 function dimensionLines(p, outline, unit, compact, suggested) {
-  const estimate = !p.ppm && p.references?.length ? scaleEvidence(p) : null
+  const estimate = !p.ppm ? scaleEvidence(p) : null
   const ppm = p.ppm || (estimate?.canPreview && estimate.ppm)
   if (!ppm || !outline?.length) return ''
   const { x, y, w, h } = bounds(outline)

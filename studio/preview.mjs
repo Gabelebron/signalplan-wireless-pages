@@ -200,6 +200,7 @@ export function layoutReview(original, preview, before) {
             ? `<div class="densityTitle"><b>Proposed APs</b>${btn('previewList', '', 'Back to summary', 'link')}</div>${warnScale ? note('Verify the estimated scale before applying.', 'warn') : ''}${apInventory(p, preview, true)}`
             : `<div class="previewModel">${useArea(c) ? 'By area · AP-635 / AP-634' : 'Aruba ' + esc(c.model)} · ${esc(mapTitle(p))}</div>
         ${layoutMetrics(preview)}
+        ${estimate?.areaEstimate ? note(esc(estimate.source) + '. Confirm the outline matches the entire stated floor. Verify one distance before installation.', 'warn') : ''}
         ${countComparison(preview, original)}
         ${heightSummary(p, true, preview.trials)}
         ${estimate?.assumed || /assumes millimeters/i.test(p.source) ? note('Assuming millimeters · ' + sizeText(p) + '. Verify a printed distance and the outline before applying.', 'warn') : ''}
@@ -230,7 +231,7 @@ export function layoutReview(original, preview, before) {
         <div class="previewScale">
         ${row('Floor estimate', sizeText(p))}
         ${row('Walls / rack rows', p.walls.length + ' / ' + p.racks.length)}
-        <p>${esc(p.source)}${estimate ? ' · ' + (100 * estimate.spread).toFixed(1) + '% spread' : ''}</p>
+        <p>${esc(p.source)}${Number.isFinite(estimate?.spread) ? ' · ' + (100 * estimate.spread).toFixed(1) + '% spread' : ''}</p>
         ${estimate?.supplemental ? '<p>Excluded ' + estimate.supplemental + ' other reading' + (estimate.supplemental === 1 ? '' : 's') + ' from the scale.</p>' : ''}
         ${warnScale ? '<p class="scaleCaution">' + (estimate?.blocked ? 'The sheet has a scale warning.' : 'Scale is estimated.') + ' Verify a long distance on site before installation.</p>' : ''}
         <div class="previewLinks">${btn('reviewScale', 'Ruler', 'Check scale', 'link')}${original.suggestions ? btn('reviewFeatures', 'Layers', 'Review features', 'link') : ''}</div>
