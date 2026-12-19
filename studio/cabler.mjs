@@ -2,6 +2,7 @@ import { PDFDocument, StandardFonts, rgb } from './vendor/pdf-lib.mjs'
 import { models, countModel } from './takeoff.mjs'
 import { drawing } from './sample.mjs'
 import { hazlocColor } from './markers.mjs'
+import { editions, summarize, verifyGuide } from './vendor-guide.mjs'
 
 const color = hex => rgb(...hex.match(/[\da-f]{2}/gi).map(v => parseInt(v, 16) / 255))
 const ink = color('#052e53'), teal = color('#006f76'), muted = color('#415e74')
@@ -54,7 +55,7 @@ export function positionTags(items, box) {
   return placed
 }
 
-export async function cablerPdf(d, logoBytes) {
+export async function cablerPdf(d, logoBytes, fieldSheet = false) {
   const doc = await PDFDocument.create()
   doc.setTitle('Cabling plan | ' + d.title)
   doc.setCreator('SignalPlan')
@@ -66,7 +67,7 @@ export async function cablerPdf(d, logoBytes) {
     if (response.ok) logoBytes = await response.arrayBuffer()
   }
   const logo = logoBytes && await doc.embedPng(logoBytes)
-  const sheets = 1 + Math.ceil(d.rows.length / (2 * perSide))
+  const sheets = fieldSheet ? 1 : 1 + Math.ceil(d.rows.length / (2 * perSide))
   const history = !!d.sourceNote
   const sizes = models.map(m => [m, countModel(d.rows, m)]).filter(([, n]) => n)
   const haz = sizes.some(([m]) => m === 'AP-565EX')
@@ -85,7 +86,7 @@ export async function cablerPdf(d, logoBytes) {
     const offset = align === 'right' ? measured : align === 'center' ? measured / 2 : 0
     page.drawText(str, { x: x - offset, y, size, font, color: fill })
   }
-  function start(name, number, portrait = false) {
+  async function start(name, number, portrait = false) {
     W = portrait ? height : width
     H = portrait ? width : height
     page = doc.addPage([W, H])
@@ -93,9 +94,9 @@ export async function cablerPdf(d, logoBytes) {
     else text('SignalPlan', margin, H - 46, 20, teal, true)
     line(169, H - 56, 169, H - 20)
     text(name.toUpperCase(), 186, H - 30, 11, teal, true)
-    text(d.title, 186, H - 54, 20, ink, true, 'left', W - 390)
+    await printLabel(doc, page, bold, d.title, 186, H - 54, 20, W - 390, true, ink)
     text(d.date, W - margin, H - 31, 12, muted, false, 'right')
-    text('SHEET  ' + number + '  /  ' + sheets, W - margin, H - 53, 13, ink, true, 'right')
+    text(fieldSheet ? 'MAP  ' + fieldSheet : 'SHEET  ' + number + '  /  ' + sheets, W - margin, H - 53, 13, ink, true, 'right')
     rect(margin, H - 70, W - margin * 2, 3, teal)
     line(margin, 48, W - margin, 48)
     text(history ? 'HISTORICAL SURVEY' : 'PLANNING ESTIMATE', margin, 28, 10, teal, true)
@@ -114,15 +115,15 @@ export async function cablerPdf(d, logoBytes) {
     } else page.drawCircle({ ...style, size: r })
   }
 
-  start('Cabling  /  Access point locations', 1, d.h > d.w * 1.1)
-  text(d.rows.length + ' APs', margin, H - 98, 17, ink, true)
+  await start('Cabling  /  Access point locations', 1, d.h > d.w * 1.1)
+  text(d.rows.length + (d.rows.length === 1 ? ' AP' : ' APs'), margin, H - 98, 17, ink, true)
   let next = 140
   for (const [m, n] of sizes) {
     marker(m, next, H - 93, 8)
     text(m + (m === 'AP-565EX' ? ' HazLoc' : '') + '   × ' + n, next + 15, H - 97, 12, ink, true)
     next += 142
   }
-  if (d.rooms.length) text(history ? 'IDF proposed on p. 4   /   Verify MDF location' : 'MDF / IDF  ·  Closets',
+  if (d.rooms.length) text([...new Set(d.rooms.map(r => r.label.split(' ')[0]))].join(' / ') + '  ·  Equipment rooms',
     W - margin, H - 97, 11, muted, true, 'right')
   const box = { left: margin, right: W - margin, top: H - 112, bottom: 84 }
   rect(box.left, box.bottom, box.right - box.left, box.top - box.bottom, paper, rule)
@@ -161,9 +162,11 @@ export async function cablerPdf(d, logoBytes) {
       text(label, x, y - fontSize * 0.34, fontSize, paper, true, 'center')
     }
   }
-  text('Use the pin number to find the AP and closet on the next sheet. Label both ends with the AP ID.',
+  text(fieldSheet ? 'Match each pin to the AP ID on the installation record. Record the actual port and MAC address.'
+    : 'Use the pin number to find the AP and closet on the next sheet. Label both ends with the AP ID.',
     margin, 62, 11, ink, true, 'left', W - (haz ? 405 : 70))
   if (haz) text('Confirm hazardous-area requirements before work.', W - margin, 62, 11, colors['AP-565EX'], true, 'right')
+  if (fieldSheet) return doc.save()
 
   const over = d.rows.filter(q => q.status === 'over').length
   const unchecked = d.rows.filter(q => q.status === 'unchecked').length
@@ -175,7 +178,7 @@ export async function cablerPdf(d, logoBytes) {
     : [['AP ID', 9], ['Model', 75], ['Closet', 158], ['Ht ft', 226], ['Link ft', 274], ['Ch ft', 334], ['Path', 400], ['Length', 488]]
   const tableWidth = (width - margin * 2 - 24) / 2
   for (let i = 0; i < d.rows.length; i += 2 * perSide) {
-    start('Cabling  /  Drop schedule', 2 + i / (2 * perSide))
+    await start('Cabling  /  Drop schedule', 2 + i / (2 * perSide))
     text(totals.size > 5 ? d.rows.length + ' APs across ' + totals.size + ' closet groups' : summary,
       margin, 690, 14, ink, true, 'left', 750)
     if (history) {
@@ -215,13 +218,147 @@ export async function cablerPdf(d, logoBytes) {
       text('Confirm closet locations, ceiling supports, mounting heights and hazardous-area requirements with the site lead.', margin, 62, 11, muted)
     } else {
       text(unchecked ? 'Cable lengths pending. ' + (!d.scale ? 'Confirm the drawing scale. ' : '') +
-        (!d.rooms.length ? 'Add the MDF or IDF on the plan. ' : '') + 'Export again before issuing for cabling.'
+        (!d.rooms.length ? 'Mark the equipment rooms on the plan. ' : '') + 'Export again before issuing for cabling.'
         : 'Lengths in feet. Link includes rise, drop and ' + d.slack + ' ft of slack. Channel (Ch) adds ' + d.cords + ' ft of patch cords. Check both limits before pulling cable.',
       margin, 110, 12, ink, true)
       text('Link limit 295.3 ft (90 m). Channel limit ' + d.limit + ' ft. Length checks use unrounded values. Ht is the AP mounting height above the floor. * Estimated height.',
         margin, 84, 11, muted)
       text('Auto paths are estimates. Traced paths follow the drawn route. A + marks a wall or rack crossing for field review. Resolve over-limit runs before installation.',
         margin, 62, 11, muted)
+    }
+  }
+  return doc.save()
+}
+
+// Keep original spelling for Unicode site names when standard PDF fonts
+// lack glyphs. Only the title needs raster fallback, never report numbers.
+function printLabel(doc, page, font, value, x, y, size, max, heavy, fill) {
+  const str = String(value).replace(/\s+/g, ' ').trim()
+  let measured
+  try { measured = font.widthOfTextAtSize(str, size) } catch {
+    if (typeof document === 'undefined') throw Error('Site name needs a Unicode font.')
+    const cv = document.createElement('canvas')
+    const ctx = cv.getContext('2d')
+    const spec = (heavy ? 'bold ' : '') + size * 3 + 'px sans-serif'
+    ctx.font = spec
+    cv.width = Math.ceil(Math.min(3 * max, ctx.measureText(str).width + 4))
+    cv.height = Math.ceil(size * 4.4)
+    ctx.font = spec
+    ctx.fillStyle = 'rgb(' + [fill.red, fill.green, fill.blue].map(v => Math.round(v * 255)).join(',') + ')'
+    ctx.fillText(str, 0, size * 3.3, cv.width)
+    return doc.embedPng(cv.toDataURL()).then(im => page.drawImage(im, {
+      x, y: y - size * 0.36, width: cv.width / 3, height: cv.height / 3,
+    }))
+  }
+  page.drawText(str, { x, y, size: Math.min(size, size * max / (measured || 1)), font, color: fill })
+}
+
+// Preserve the guide's own page numbers, links and contents. Its Maps page is
+// the job index. Large numbered plans and vendor records follow the guide.
+export async function vendorPdf(floors, guide, logoBytes) {
+  const summary = summarize(floors)
+  await verifyGuide(guide, summary.key)
+  return compileHandoff(floors, guide, logoBytes)
+}
+
+export async function compileHandoff(floors, guide, logoBytes) {
+  const summary = summarize(floors)
+  const edition = editions[summary.key]
+  const doc = await PDFDocument.load(guide, { updateMetadata: false })
+  if (doc.getPageCount() !== edition.pages) throw Error('Check the vendor guide edition.')
+  const first = floors[0]
+  const name = first.project || first.title
+  doc.setTitle(name + ' | Cabling handoff')
+  doc.setAuthor('Avantor')
+  doc.setCreator('SignalPlan')
+  doc.setSubject('Cabling standards and wireless installation records')
+  const regular = await doc.embedFont(StandardFonts.Helvetica)
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold)
+  if (logoBytes === undefined && typeof window !== 'undefined') {
+    const res = await fetch(new URL('../avantor-logo.png', import.meta.url))
+    if (res.ok) logoBytes = new Uint8Array(await res.arrayBuffer())
+  }
+  const logo = logoBytes && await doc.embedPng(logoBytes)
+  const blue = color('#004a95'), black = color('#161616')
+  const label = (page, value, x, y, size, max, heavy = false, fill = black) =>
+    printLabel(doc, page, heavy ? bold : regular, value, x, y, size, max, heavy, fill)
+  const row = (page, y, values, widths, head = false, h = 21) => {
+    let x = 54
+    for (let i = 0; i < values.length; i++) {
+      const w = widths[i]
+      page.drawRectangle({ x, y, width: w, height: h, borderWidth: 0.75, borderColor: black })
+      label(page, values[i], x + 5, y + (h - 7) / 2, 9.5, w - 10, head)
+      x += w
+    }
+  }
+  const overview = doc.getPage(edition.mapPage - 1)
+  const flags = [
+    summary.over && summary.over + ' over the cable limit',
+    summary.unchecked && summary.unchecked + ' without verified dimensions or room assignments',
+    summary.crossings && summary.crossings + ' with wall or rack crossings',
+  ].filter(Boolean)
+  const caption = (n, word) => n + ' ' + word + (n === 1 ? '' : 's')
+  const totals = [caption(floors.length, 'map'), caption(summary.count, 'AP'),
+    summary.mdfs && caption(summary.mdfs, 'MDF'), summary.idfs && caption(summary.idfs, 'IDF')].filter(Boolean)
+  const start = edition.pages + 1
+  const detailCount = 20
+  const pageCount = edition.pages + floors.reduce((n, d) => n + 1 + Math.ceil(d.rows.length / detailCount), 0)
+  const toc = doc.getPage(0)
+  await label(toc, name, 54, 715, 12, 310, true, blue)
+  label(toc, 'Job maps p. ' + edition.mapPage + '   /   Field sheets pp. ' + start + '–' + pageCount,
+    365, 715, 9.5, 186, false, blue)
+  await label(overview, name, 54, 657, 16, 398, true, blue)
+  label(overview, first.date, 462, 657, 10, 90)
+  label(overview, totals.join('    /    '), 54, 635, 12, 499, true)
+  const widths = [52, 322, 125]
+  const selected = models.filter(m => summary.totals[m])
+  row(overview, 300, ['Icon', 'Access point model', 'Count'], widths, true)
+  selected.forEach((m, i) => {
+    const y = 279 - 21 * i
+    row(overview, y, ['', m + (m === 'AP-565EX' ? '   HazLoc' : ''), summary.totals[m]], widths)
+    if (m === 'AP-565EX') overview.drawSvgPath('M-8 0 L-4 7 L4 7 L8 0 L4 -7 L-4 -7 Z',
+      { x: 80, y: y + 10.5, color: colors[m] })
+    else overview.drawCircle({ x: 80, y: y + 10.5, size: 7, color: colors[m] })
+  })
+  label(overview, 'Installation records', 54, 205, 14, 499, false, blue)
+  label(overview, 'See pages ' + start + '–' + pageCount + ' for full-size plans and records for each map.', 54, 185, 10.5, 499)
+  label(overview, 'Check cable routes and mounting surfaces on site. Record the panel, port and MAC for each AP.', 54, 167, 10, 499)
+  label(overview, 'Match the numbered map to the physical AP and return the completed record to Avantor IT.', 54, 149, 10, 499)
+  if (flags.length) label(overview, 'Review before installation', 54, 123, 11.5, 499, true, red)
+  flags.forEach((item, i) => label(overview, item, 54, 106 - 15 * i, 10, 499, false, red))
+  for (const [i, d] of floors.entries()) {
+    const ref = (i + 1) + ' / ' + floors.length
+    const mapDoc = await PDFDocument.load(await cablerPdf(d, logoBytes, ref))
+    const [map] = await doc.copyPages(mapDoc, [0])
+    doc.addPage(map)
+    if (!i) {
+      const preview = await doc.embedPage(map)
+      const scale = Math.min(499 / preview.width, 270 / preview.height)
+      const width = preview.width * scale, height = preview.height * scale
+      overview.drawPage(preview, { x: 54 + (499 - width) / 2, y: 350 + (270 - height) / 2, width, height })
+      await label(overview, (floors.length > 1 ? 'Map ' + ref + '     ' : '') + d.title, 54, 332, 10, 499, true)
+    }
+    const fields = ['AP ID', 'Model', 'Room', 'Height ft', 'Panel / port', 'MAC address', 'Label']
+    const cols = [48, 63, 66, 52, 94, 118, 58]
+    for (let index = 0; index < d.rows.length; index += detailCount) {
+      const page = doc.addPage([612, 792])
+      if (logo) page.drawImage(logo, { x: 412, y: 741, width: 143, height: 143 * logo.height / logo.width })
+      label(page, 'AP installation record', 54, 722, 17, 390, false, blue)
+      await label(page, d.title, 54, 700, 12, 400, true)
+      label(page, 'Map ' + ref, 466, 700, 10, 86)
+      label(page, caption(d.rows.length, 'AP') + '    /    ' + d.date + '    /    Enter the installed panel, port and MAC address.', 54, 680, 10, 499)
+      row(page, 645, fields, cols, true, 23)
+      const entries = d.rows.slice(index, index + detailCount)
+      entries.forEach((q, j) => row(page, 645 - 25 * (j + 1), [
+        q.id, q.model, q.room, q.height + (q.estimated ? '*' : ''), '', '', q.id.replace('-', ''),
+      ], cols, false, 25))
+      label(page, '* Estimated mounting height above floor. Verify all dimensions and assignments before pulling cable.', 54, 124, 9.5, 499)
+      const issue = entries.filter(q => q.status !== 'ok').map(q => q.id.slice(3))
+      if (issue.length) label(page, 'Check cable limits or missing room assignments for APs ' + issue.join(', '), 54, 104, 10, 499, true, red)
+      label(page, 'Installer ______________________________________      Date ______________________', 54, 75, 10.5, 499)
+      page.drawLine({ start: { x: 54, y: 52 }, end: { x: 553, y: 52 }, color: black, thickness: 1 })
+      label(page, 'Avantor   /   Field record', 54, 39, 9.5, 300)
+      label(page, 'page | ' + doc.getPageCount(), 503, 39, 9.5, 53)
     }
   }
   return doc.save()

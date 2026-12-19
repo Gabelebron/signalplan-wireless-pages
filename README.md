@@ -125,12 +125,12 @@ The preview updates both coverage grids without moving APs. The print report and
 
 ## Export a cabling plan or equipment list
 
-Open a map, apply the AP layout and select **Export**. Each file covers the current map. Generating a file leaves the shared project unchanged.
+Open a map, apply your AP layout and select **Export**. Generating a file leaves the shared project unchanged.
 
-- **Cabler handoff · PDF** puts numbered locations on a clean floor plan. The schedule gives each AP's model, closet, mounting height, estimated link and channel lengths, routing method and length check. Print on 11 × 17 or fit to smaller paper. A leader connects a displaced number to the original location. The colors identify hardware models. Orange hexagons mark AP-565EX units. Without scale or a closet the lengths stay pending. Verify routes, mounting surfaces and classification on site.
+- **Cabling handoff · PDF** opens a review of the current project. Check the maps to include. Maps with no applied APs are listed but excluded. Check the model totals, room counts and routing warnings. Use **Preview page** to review the numbered plans, job overview, standards and installation records. **Download PDF** saves the same file. A single marked MDF with no other equipment rooms on a single map uses the MDF-only guide. Mixed rooms and incomplete room data retain the full guide. If the team updates a chosen map, reopen the current version before exporting.
+- The job overview fills the vendor guide's Maps page. Full-size plans and records follow the guide. A leader connects a displaced number to its original position. Orange hexagons indicate AP-565EX units. Verify cable paths, room assignments and mounting surfaces on site. The installer records the actual panel, port and MAC for each AP.
 - **AP materials · Excel** makes a printable Materials sheet and an AP list. The model dropdowns on the second sheet recalculate quantities in Excel. Edits stay in the file. The reference order includes one five-year Central Foundation subscription per AP, four AP-ANT-311 antennas per AP-634, one universal bracket per AP-634 or AP-635 rounded up to ten-packs, and one separate H1 or H2 mount per AP-565EX. Confirm regional part numbers, antenna choice, license availability and fixing type before purchase. Check site-specific power, enclosures, support and cabling separately.
-
-The existing coverage report, cable CSV and editable JSON backup are still available in **Export**.
+- **Print or save PDF** and the Excel workbook cover the active map. The AP list and Cabling panels retain their CSV shortcuts. Save recovery still offers a backup if needed.
 
 ## Calculation notes
 

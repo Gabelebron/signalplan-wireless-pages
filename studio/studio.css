@@ -1038,6 +1038,53 @@ dialog .phead {
   margin-top: 18px;
   margin-bottom: 6px;
 }
+dialog:has(.handoff) {
+  width: min(880px, calc(100vw - 24px));
+  max-height: 94dvh;
+}
+.handoff h3 {
+  margin-top: 0;
+  overflow-wrap: anywhere;
+}
+.handoff p {
+  color: var(--soft);
+  margin: 6px 0 10px;
+}
+.handoffMaps {
+  max-height: 125px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.handoffMaps label, .handoffNav, .handoffActions, .handoffFacts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.handoffMaps label {
+  cursor: pointer;
+  padding: 8px 12px;
+  margin: 0;
+}
+.handoffMaps label + label { border-top: 1px solid var(--line) }
+.handoffMaps label:has(:disabled) { color: var(--soft); cursor: default }
+.handoffMaps label span { flex: 1; overflow-wrap: anywhere }
+.handoffMaps label input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent) }
+.handoffFacts { flex-wrap: wrap; font-size: 14px; margin: 10px 0 5px }
+.handoffFacts span:last-child { margin-left: auto; font-weight: 600; color: var(--aqua) }
+.handoffActions, .handoffNav { justify-content: space-between; margin: 10px 0 }
+.handoffActions { position: sticky; top: 0; background: white; padding: 6px 0; z-index: 1; flex-wrap: wrap }
+.handoffNav select { min-width: 0; flex: 1; text-overflow: ellipsis }
+.handoff canvas { width: 100%; height: auto; display: block; border: 1px solid var(--line) }
+.handoff #jobInfo { margin-top: 10px }
+.handoff #jobInfo .note { margin: 8px 0 }
+.handoff #jobProgress { font-size: 12px }
+@media (max-width: 560px) {
+  dialog:has(.handoff) .modalBody { padding-inline: 12px }
+  .handoffNav, .handoffActions { gap: 4px }
+  .handoffNav button, .handoffActions button { padding-inline: 8px; font-size: 12px }
+  dialog:has(.handoff) .phead .avantor { display: none }
+}
 .modalBody > p {
   margin: 8px 0;
 }

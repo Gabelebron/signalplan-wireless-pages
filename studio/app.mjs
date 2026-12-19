@@ -1318,6 +1318,21 @@ function showDesign() {
   dialog('Design & AI', designForm(p))
   designChanged()
 }
+async function handoff(id) {
+  const owner = account, base = p
+  if (id === 'vendorGuides' ? !admin : !base || !(await flushed())) return
+  if (owner !== account || base !== p) return
+  busy('Opening cabling handoff')
+  const loader = modal.querySelector('.loader')
+  const { reviewHandoff, installGuides } = await import('./handoff.mjs')
+  if (owner !== account || base !== p || !modal.open || !loader.isConnected) return
+  const context = { modal, dialog, busy, fail, current: () => owner === account && p === base && modal.open }
+  if (id === 'vendorGuides') return installGuides(context)
+  const version = revision
+  return reviewHandoff(context, base, version, () => ({
+    maps: mapsFor(plans, projectId(base)), revision, pending: !!(failure || pendingWrite || writing),
+  }))
+}
 async function teamPanel() {
   const msg = hosted
     ? 'Hosted service enabled'
@@ -1344,6 +1359,7 @@ async function teamPanel() {
           ) +
           '</details>'
         : '') +
+      (admin ? btn('vendorGuides', 'FileText', 'Cabling standards', 'wide') : '') +
       btn('signout', '', 'Sign out', 'wide') +
       '</div>',
   )
@@ -1811,31 +1827,23 @@ async function action(cmd) {
       return
     case 'export':
       return dialog(
-        'Export current map',
-        menu('cablerPdf', 'Cable', 'Cabler handoff · PDF', 'Numbered floor plan and closet-by-AP cable schedule') +
+        'Export',
+        menu('cablerPdf', 'Cable', 'Cabling handoff · PDF', 'Review the job, numbered maps and Avantor vendor standards') +
           menu('materialsXlsx', 'Sheet', 'AP materials · Excel', 'Printable parts, licenses, antennas, mounts and AP list') +
           menu('print', 'Printer', 'Print or save PDF', 'Coverage map, routes and AP schedule') +
-          menu('csv', 'Sheet', 'Cable schedule', 'CSV for installers and spreadsheets') +
-          menu(
-            'json',
-            'FileJson',
-            'Editable map',
-            'JSON backup of this floor with its drawing and settings',
-          ) +
           note('Files include floor plan details. Share only with the intended team.'),
       )
+    case 'vendorGuides':
     case 'cablerPdf':
+      return handoff(id)
     case 'materialsXlsx': {
       const plan = p
-      const pdf = id === 'cablerPdf'
-      busy(pdf ? 'Preparing cabler handoff' : 'Preparing AP materials')
+      busy('Preparing AP materials')
       const { takeoff } = await import('./takeoff.mjs')
       const data = takeoff(plan)
-      const bytes = pdf
-        ? await (await import('./cabler.mjs')).cablerPdf(data)
-        : (await import('./materials.mjs')).materialsXlsx(data)
-      download({ name: data.title.slice(0, 140) }, pdf ? 'cabler.pdf' : 'materials.xlsx', bytes,
-        pdf ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      const bytes = (await import('./materials.mjs')).materialsXlsx(data)
+      download({ name: data.title.slice(0, 140) }, 'materials.xlsx', bytes,
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
       modal.close()
       return
     }
