@@ -1074,7 +1074,7 @@ dialog:has(.handoff) {
 .handoffFacts span:last-child { margin-left: auto; font-weight: 600; color: var(--aqua) }
 .handoffActions, .handoffNav { justify-content: space-between; margin: 10px 0 }
 .handoffActions { position: sticky; top: 0; background: white; padding: 6px 0; z-index: 1; flex-wrap: wrap }
-.handoffActions #openJob { margin-left: auto }
+.handoffActions #getJob { margin-left: auto }
 .handoffNav select { min-width: 0; flex: 1; text-overflow: ellipsis }
 .handoff canvas { width: 100%; height: auto; display: block; border: 1px solid var(--line) }
 .handoff #jobInfo { margin-top: 10px }

@@ -90,8 +90,8 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
       (r.aps ? r.aps + (r.aps === 1 ? ' AP' : ' APs') : 'No applied APs') + '</small></label>').join('') +
     '</div><div id="jobInfo" role="status"></div><div class="handoffActions">' +
     btn('export','ArrowLeft','Export options','ghost') +
-    '<button id="openJob" disabled>Open PDF</button>' +
-    '<button class="primary" id="getJob" disabled>Save full PDF</button></div>' +
+    '<button id="getJob" disabled>Save full PDF</button>' +
+    '<button class="primary" id="openJob" disabled>Open PDF</button></div>' +
     '<div id="jobSaved" role="status"></div>' +
     '<div id="jobSections" class="handoffSections" hidden></div>' +
     '<div id="guideView" hidden><div class="handoffNav"><button id="priorPage">Previous</button>' +
@@ -113,7 +113,7 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
     pdf?.destroy?.().catch(() => {})
     pdf = report = null
     open.disabled = save.disabled = true
-    save.textContent = 'Save full PDF'
+    open.textContent = 'Open PDF'
     saved.textContent = ''
     sections.hidden = true
   }
@@ -164,6 +164,7 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
   async function deliver(inTab) {
     if (!active() || !report) return
     const file = report
+    saved.textContent = ''
     try {
       checkRevision()
       if (!inTab && typeof window.showSaveFilePicker === 'function') {
@@ -181,7 +182,11 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
           if (active() && report === file) saved.textContent = 'Saved ' + name + ' · ' + pdf.numPages + ' pages.'
           return
         } catch (e) {
-          if (!active() || report !== file || e.name === 'AbortError') return
+          if (!active() || report !== file) return
+          if (e.name === 'AbortError') {
+            saved.textContent = 'No file saved. Choose Open PDF to print or save all ' + pdf.numPages + ' pages from the viewer.'
+            return
+          }
           checkRevision()
           if (e.name !== 'SecurityError' && e.name !== 'NotAllowedError') {
             saved.textContent = 'Could not confirm the save. Use Open PDF to review and save the full document.'
@@ -282,7 +287,7 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
       checkRevision()
       report = ready
       find('#jobProgress').textContent = 'Avantor Standards Guide for Cabling Vendors included · ' + pdf.numPages + ' pages total'
-      save.textContent = 'Save full PDF · ' + pdf.numPages + ' pages'
+      open.textContent = 'Open PDF · ' + pdf.numPages + ' pages'
       open.disabled = save.disabled = false
       select.innerHTML = pages.map(({ name }, i) => {
         const n = i + 1
