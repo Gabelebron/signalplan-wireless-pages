@@ -62,14 +62,14 @@ export function perimeterRules({ width, height, data }) {
 
 // Render only the small caption windows, without allocating a full high-DPI
 // page. Keep PDF.js' render axes upright, then turn vertical labels for OCR.
-export async function perimeterSheet(page, ratio, rules, signal) {
+export async function perimeterSheet(page, ratio, rules, signal, rotation = page.rotate) {
   const tiles = document.createElement('canvas')
   tiles.width = 720
   tiles.height = rules.length * 144
   const ctx = tiles.getContext('2d')
   ctx.fillStyle = 'white'
   ctx.fillRect(0, 0, tiles.width, tiles.height)
-  const zoom = 10, viewport = page.getViewport({ scale: ratio * zoom })
+  const zoom = 10, viewport = page.getViewport({ scale: ratio * zoom, rotation })
   for (const [i, r] of rules.entries()) {
     if (signal.aborted) return
     const tile = document.createElement('canvas')

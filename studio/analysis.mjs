@@ -402,11 +402,11 @@ async function recognize(source, progress, signal, regions, heightLines, heightW
   }
   return labels
 }
-export async function scanExterior(page, canvas, ratio, progress, signal) {
+export async function scanExterior(page, canvas, ratio, progress, signal, rotation) {
   const rules = perimeterRules(canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height))
   if (new Set(rules.map(r => r.vertical)).size < 2 || signal.aborted) return []
   progress('Enlarging small dimension labels from the PDF…')
-  const tiles = await perimeterSheet(page, ratio, rules, signal)
+  const tiles = await perimeterSheet(page, ratio, rules, signal, rotation)
   if (tiles && !signal.aborted) return recognize(tiles, progress, signal, { rules })
   return []
 }

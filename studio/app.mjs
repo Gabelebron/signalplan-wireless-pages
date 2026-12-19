@@ -17,6 +17,8 @@ import {
   allowed,
 } from './engine.mjs'
 import { openPdf, mapFile, validate, scan, limits } from './imports.mjs'
+import { orientUnfinished, turnPlan } from './orientation.mjs'
+import { verifyDimensionLines } from './line-check.mjs'
 import { sample } from './sample.mjs'
 import { fitBox, svgContents, heatImage, apLabel, roomLabel } from './map.mjs'
 import {
@@ -321,7 +323,9 @@ function fitPlan(showScale = false) {
 async function readFloor(id, progress, cancel) {
   const item = await sharedRead(id)
   // Refinement is a view-time suggestion. Reading a project never writes it.
-  let plan = await recheckDrawing(item.plan).catch(() => item.plan)
+  const oriented = await orientUnfinished(item.plan).then(validate).catch(() => item.plan)
+  let plan = await recheckDrawing(oriented).catch(() => oriented)
+  plan = await verifyDimensionLines(plan).catch(() => plan)
   const recovery = cancel ? AbortSignal.any([cancel, AbortSignal.timeout(90000)]) : AbortSignal.timeout(90000)
   plan = await recoverAnalysis(plan, progress, recovery).catch(() => plan)
   const missing = (plan.racks.length ? plan.racks : plan.suggestions?.racks || [])
@@ -389,8 +393,10 @@ function step(back) {
   const source = back ? history : future
   if (!source.length) return
   ;(back ? future : history).push(p)
+  const previousTurns = p.drawingTurns
   p = source.pop()
   home()
+  if (p.drawingTurns !== previousTurns) fitPlan()
   persist()
   render(true)
 }
@@ -629,7 +635,7 @@ function calculateInBackground(plan, signal) {
       }
     }
     try {
-      worker = new Worker(new URL('./placement-worker.mjs?v=34', import.meta.url), { type: 'module' })
+      worker = new Worker(new URL('./placement-worker.mjs?v=36', import.meta.url), { type: 'module' })
       signal.addEventListener('abort', cancel, { once: true })
       worker.onmessage = ({ data }) => finish(data.layout, data.error)
       worker.onerror = (e) => {
@@ -1065,6 +1071,9 @@ async function intake(files, group = '') {
       job.files.push(source)
       if (/\.json$/i.test(f.name)) {
         source.copy = validate(JSON.parse(await f.text()))
+        // Backups already include the displayed pixels.
+        delete source.copy.displayTurns
+        source.copy.drawingTurns = 0
         source.copy.key = crypto.randomUUID()
       } else if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
         source.doc = await openPdf(f)
@@ -1140,12 +1149,12 @@ async function createImport(job, name) {
           progress.innerHTML = ''
         }
       }
-      const scanPerimeter = async (pdfPage, canvas, ratio) => {
+      const scanPerimeter = async (pdfPage, canvas, ratio, rotation) => {
         if (!current()) return
         job.ocr = new AbortController()
         progress.innerHTML = btn('skipScan', 'ArrowRight', 'Skip dimension scan', 'link')
         try {
-          return await scanExterior(pdfPage, canvas, ratio, status, job.ocr.signal)
+          return await scanExterior(pdfPage, canvas, ratio, status, job.ocr.signal, rotation)
         } catch {
           // A PDF renderer can reject a detail window. Keep the normal scan available.
           return []
@@ -1404,8 +1413,15 @@ async function analyzePlan(ai) {
         if (recovered.rackLegend) result.rackLegend = mergeLegends(recovered.rackLegend, result.rackLegend)
       }
     }
-    modal.close()
     const props = result.suggestions
+    if (ai && result.variableScale && !p.ppm && !p.aps.length) {
+      const candidate = { ...p, variableScale: true, suggestions: props, review: result.review,
+        references: mergeReferences(p.references || [], result.references) }
+      const checked = await verifyDimensionLines(candidate).catch(() => candidate)
+      if (controller.signal.aborted || p !== start || !modal.open || !$('scanStatus')) return
+      result.references = checked.references
+    }
+    modal.close()
     if (ai && props && p.suggestions?.enclosed) {
       const measured = omitDimensionLines(p.suggestions, result.references, p.w, p.h)
       if (!props.walls.length) props.walls = measured.walls
@@ -1448,6 +1464,7 @@ async function analyzePlan(ai) {
     change(() => {
       reset()
       mergeMeasurements(p, result, !ai)
+      if (ai && result.variableScale && result.references.some(r => r.lineChecked)) p.references = result.references
       if (ai) {
         applyHeightReadings(p, result)
         p.variableScale = !!result.variableScale
@@ -1666,6 +1683,7 @@ async function action(cmd) {
         {
           ...p,
           key: crypto.randomUUID(),
+          drawingTurns: 0,
           projectId: undefined,
           name: p.name.slice(0, 90) + ' · Shared copy',
         },
@@ -1857,6 +1875,23 @@ async function action(cmd) {
       break
     case 'undo':
       return step(true)
+    case 'rotateDrawing': {
+      if (!p?.image || switching || activeScan || drag) return
+      if (s.pending.length) return notify('Finish the current edit or press Escape before rotating.')
+      const original = p
+      busy('Turning drawing and floor features')
+      const loader = modal.querySelector('.loader')
+      const turned = validate(await turnPlan(original, 3))
+      if (p !== original || !modal.open || !loader?.isConnected) return
+      modal.close()
+      change(() => {
+        p = turned
+        s.reviewFor = s.previewFor = preview = null
+        home()
+        fitPlan()
+      })
+      return notify('Rotated 90° left. Undo restores the previous direction.')
+    }
     case 'redo':
       return step(false)
     case 'in':
@@ -2495,7 +2530,7 @@ async function init(warning, user) {
                   pan = s.pan,
                   zoom = s.zoom
                 openPlan(item.plan, false, item.revision, item.recovered)
-                Object.assign(s, { view, pan, zoom })
+                if (base.drawingTurns === p.drawingTurns) Object.assign(s, { view, pan, zoom })
                 render()
                 notify('Updated from the team.')
               }

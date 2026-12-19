@@ -112,6 +112,8 @@ export function validate(p) {
     )
   if (p.notice !== undefined) assert(typeof p.notice === 'string' && p.notice.length <= 600)
   if (p.manualBoundary !== undefined) assert(typeof p.manualBoundary === 'boolean')
+  for (const key of ['drawingTurns', 'displayTurns'])
+    if (p[key] !== undefined) assert([0, 1, 2, 3].includes(p[key]))
   if (p.floorTotal !== undefined) assert(validTotal(p.floorTotal))
   if (p.references)
     list(
@@ -121,6 +123,7 @@ export function validate(p) {
         point(r.a) &&
         point(r.b) &&
         distance(r.a, r.b) > 0 &&
+        (r.lineChecked === undefined || typeof r.lineChecked === 'boolean') &&
         parseLength(r.label) > 0 &&
         (r.assumed === undefined ||
           (r.assumed === true && /^[1-9]\d{3,5} mm$/.test(r.label) && r.origin !== 'PDF')) &&

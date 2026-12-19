@@ -158,8 +158,26 @@ export function refreshHeights(root, p, target) {
     : '<p class="heightWarn">Check the heights in feet.</p>'
 }
 
+// A bare ceiling note has no reliable scope. Surface it beside the defaults,
+// never as a rack height or a substitute for an entered AP setting.
+export function ceilingNote(p) {
+  if (!Array.isArray(p.review) || !(p.references?.some(r => r.assumed) || /millimeters/i.test(p.source))) return ''
+  const values = new Set()
+  for (const note of p.review) {
+    for (const match of note.matchAll(/\b(?:CH|ceiling height)\s*[:=]\s*(\d{1,2},?\d{3})\b(?!\s*(?:ft|feet|inches|cm|['"′″])|[.]\d)/gi)) {
+      const mm = Number(match[1].replace(',', ''))
+      if (mm >= 2000 && mm <= 30000) values.add(mm)
+    }
+  }
+  if (values.size !== 1) return ''
+  const [mm] = values
+  return 'Check ceiling height. CH ' + mm.toLocaleString('en-US') + ' would be ' +
+    ft(mm / 1000) + ' if the drawing uses millimeters. Confirm the units and rooms before using the AP heights.'
+}
+
 export function heightSummary(p, review = false, trials = {}) {
   const m = mountProfile(p)
+  const ceiling = ceilingNote(p)
   const rows = areas
     .map((k) => {
       const list = trials?.[k]
@@ -172,7 +190,7 @@ export function heightSummary(p, review = false, trials = {}) {
     <div class="heightHead"><b>${uncertain ? 'Check estimated heights' : 'AP heights'}</b><button class="link" data-act="${review ? 'editHeights' : 'designHeights'}">Edit heights</button></div>
     ${p.cfg.heights ? status(p) : `<p>Saved floor setting · ${ft(p.cfg.height)} for all APs</p>${p.sheetHeights ? '<p>Racks · ' + rackText(m) + '</p>' : ''}${m.warnings.map((s) => '<p class="heightWarn">' + s + '</p>').join('')}`}
     ${sheetNotes(p)}
-    ${uncertain && !p.sheetHeights && !p.rackLegend && p.analyzedAt && !Object.keys(p.heightEvidence || {}).length && !m.racks.known ? '<p>No clear height labels found. Choose Edit heights to set your own or select “I don’t know”.</p>' : ''}
+    ${ceiling ? '<p class="heightWarn">' + ceiling + '</p>' : uncertain && !p.sheetHeights && !p.rackLegend && p.analyzedAt && !Object.keys(p.heightEvidence || {}).length && !m.racks.known ? '<p>No clear height labels found. Choose Edit heights to set your own or select “I don’t know”.</p>' : ''}
     ${rows ? rows + '<p>Same APs, one area changed at a time. Check the heights on site.</p>' : ''}
   </section>`
 }

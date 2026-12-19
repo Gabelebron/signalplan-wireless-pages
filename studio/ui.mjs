@@ -145,6 +145,7 @@ export function bars(p, state) {
       btn('fit', '', Math.round(zoom * 100) + '%', 'scale', 'title="Fit drawing"') +
       tiny('in', 'Plus', 'Zoom in') +
       '<div class="sep"></div>' +
+      (p.image ? tiny('rotateDrawing', 'RotateCcw', 'Rotate drawing 90° left') : '') +
       tiny('fit', 'Maximize', 'Fit drawing'),
     legend:
       view === 'coverage' && state.stats
@@ -736,7 +737,9 @@ function scaleCard(p, s) {
     : 'Single dimension'
   const status = conflict ? 'Conflicting scales' : match
   const details =
-    ev.assumed && ev.canPreview
+    ev.checked && ev.canPreview
+      ? 'The sheet has no printed ratio. Lines match on both axes. Check a long span and confirm millimeters before applying.'
+      : ev.assumed && ev.canPreview
       ? 'The drawing omits units. These spans agree if the numbers are millimeters. Check a long span below before applying.'
       : ev.scanEstimate && ev.canPreview
         ? 'Local scan matched horizontal and vertical lengths inside the floor. Preview APs now, then verify a long distance on site.'

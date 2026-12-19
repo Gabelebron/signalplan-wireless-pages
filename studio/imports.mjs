@@ -2,6 +2,7 @@ import { bounds, clamp, rectPoints, defaults, materials, models, validOutline, d
 import { analyzeSheet, applyDrawingEvidence, sheetFeatures } from './sheet.mjs'
 import { sheetTotal } from './area-scale.mjs'
 import { validate } from './schema.mjs'
+import { detectTurns, turnedCanvas } from './orientation.mjs'
 export { validate, limits } from './schema.mjs'
 
 export const makePlan = (name, w, h) => ({
@@ -258,11 +259,16 @@ export async function mapFile(file, doc, pageNumber = 1, scanDetails, scanPerime
     const page = await doc.getPage(pageNumber),
       base = page.getViewport({ scale: 1 })
     const ratio = 3200 / Math.max(base.width, base.height)
-    const viewport = page.getViewport({ scale: ratio })
+    let viewport = page.getViewport({ scale: ratio })
     canvas.width = Math.ceil(viewport.width)
     canvas.height = Math.ceil(viewport.height)
     await page.render({ canvas, canvasContext: ctx, viewport }).promise
     const content = await page.getTextContent()
+    const turns = detectTurns(canvas, content.items, viewport)
+    if (turns) {
+      canvas = turnedCanvas(canvas, turns)
+      viewport = page.getViewport({ scale: ratio, rotation: ((page.rotate || 0) + 90 * turns) % 360 })
+    }
     scale = scaleFromText(content.items.map((t) => t.str).join(' '), ratio)
     scale.pxPerPoint = ratio
     sheet = analyzeSheet(canvas, content.items, viewport)
@@ -270,7 +276,7 @@ export async function mapFile(file, doc, pageNumber = 1, scanDetails, scanPerime
       sheet.floorTotal = sheetTotal(content.items.map(t => t.str || ''), 'PDF')
       if (scanPerimeter && !sheet.references.length && !scale.ratio && !sheet.sheetHeights?.multi &&
           !/variable|multiple/i.test(scale.warning || '')) {
-        const refs = await scanPerimeter(page, canvas, ratio)
+        const refs = await scanPerimeter(page, canvas, ratio, viewport.rotation)
         if (refs?.length) sheet.references = refs
       }
     }
@@ -293,6 +299,8 @@ export async function mapFile(file, doc, pageNumber = 1, scanDetails, scanPerime
     ctx.fillRect(0, 0, canvas.width, canvas.height)
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
     bitmap.close()
+    const turns = detectTurns(canvas)
+    if (turns) canvas = turnedCanvas(canvas, turns)
   }
   if (canvas.width < 16 || canvas.height < 16) throw Error('Choose a larger floor plan.')
   const p = makePlan(
@@ -301,6 +309,7 @@ export async function mapFile(file, doc, pageNumber = 1, scanDetails, scanPerime
     canvas.height,
   )
   p.image = canvas.toDataURL('image/jpeg', 0.94)
+  p.drawingTurns = 0
   p.scaleHint = scale
   if (sheet) applyDrawingEvidence(p, sheet)
   if (sheet?.floorTotal) p.floorTotal = sheet.floorTotal

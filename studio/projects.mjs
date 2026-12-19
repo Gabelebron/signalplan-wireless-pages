@@ -1,5 +1,6 @@
 import { account, sdk, path, value, watch } from './team.mjs'
 import { validate } from './schema.mjs'
+import { displayFrame, teamFrame } from './orientation.mjs'
 import { catalogFromPayload, fromShared } from './imports.mjs'
 import { validId, mapMeta, projectId } from './maps.mjs'
 const listFrom = (items) =>
@@ -24,13 +25,13 @@ export async function sharedRead(id) {
   if (!image || !Number.isSafeInteger(entry.revision) || entry.revision < 1)
     throw Error('The shared drawing or revision is missing. Reopen Projects and check the saved map.')
   const plan = validate({ ...JSON.parse(entry.body), key: id, image: image === 'sample' ? '' : image || '' })
-  return { plan, revision: entry.revision }
+  return { plan: await displayFrame(plan), revision: entry.revision }
 }
 export async function sharedWrite(plan, revision = 0, operation = crypto.randomUUID()) {
   const id = plan.key
   if (!account || !validId(id)) throw Error('Sign in again before saving.')
   validate(plan)
-  const { image, ...drawing } = plan
+  const { image, ...drawing } = validate(teamFrame(plan, revision))
   const meta = {
     name: plan.name,
     ...mapMeta(plan),

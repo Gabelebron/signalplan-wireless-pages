@@ -234,7 +234,10 @@ export function layoutReview(original, preview, before) {
         ${estimate?.areaEstimate ? note(esc(estimate.source) + '. Confirm the outline matches the entire stated floor. Verify one distance before installation.', 'warn') : ''}
         ${countComparison(preview, original)}
         ${heightSummary(p, true, preview.trials)}
-        ${estimate?.assumed || /assumes millimeters/i.test(p.source) ? note('Assuming millimeters · ' + sizeText(p) + '. Verify a printed distance and the outline before applying.', 'warn') : ''}
+        ${estimate?.checked ? note('No printed scale. ' + estimate.group.filter(r => r.lineChecked).length +
+          ' lines match the drawing. Assuming millimeters · ' + sizeText(p) +
+          '. Check one known distance before applying.', 'warn') :
+          estimate?.assumed || /assumes millimeters/i.test(p.source) ? note('Assuming millimeters · ' + sizeText(p) + '. Verify a printed distance and the outline before applying.', 'warn') : ''}
         ${areaSummary(p)}${densityPanel(preview, original)}
         <div class="roomCheck">
         ${

@@ -1,6 +1,7 @@
 import { distance, inside } from './engine.mjs'
 import { fromFeet } from './units.mjs'
 import { areaScale } from './area-scale.mjs'
+import { verifiedMissingScale } from './line-check.mjs'
 
 // Require a length unit. Drawing IDs, areas, grid numbers, ratios and room numbers are not lengths.
 export function parseLength(label) {
@@ -322,15 +323,17 @@ export function scaleEvidence(p) {
     !!explicit?.refs.some(
       (r) => (r.origin === 'PDF' || r.span >= 90) && Math.abs(r.ppm / estimate.ppm - 1) > 0.04,
     )
+  const checked = !conflict && estimate.blocked && verifiedMissingScale(p, estimate.group)
   return {
     ...estimate,
+    checked,
     refs,
     assumed: true,
     auto: false,
     conflict,
-    canPreview: !conflict && !estimate.blocked && Math.max(p.w, p.h) / estimate.ppm < 5000,
+    canPreview: !conflict && (!estimate.blocked || checked) && Math.max(p.w, p.h) / estimate.ppm < 5000,
     supplemental: refs.length - estimate.group.length,
-    source: estimate.source + ' · assumes millimeters',
+    source: (checked ? 'Checked dimension lines · estimate' : estimate.source) + ' · assumes millimeters',
   }
 }
 

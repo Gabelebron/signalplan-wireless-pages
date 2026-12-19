@@ -1,5 +1,6 @@
 import { sdk, admin, account, db, path, watch, value } from './team.mjs'
 import { sharedRead } from './projects.mjs'
+import { orientUnfinished } from './orientation.mjs'
 import { brief } from './preferences.mjs'
 let offset = 0,
   stopOffset
@@ -68,8 +69,9 @@ export async function startHost(read) {
         await sdk.remove(node)
         return
       }
-      const { plan, revision } = await sharedRead(job.project)
+      const { plan: saved, revision } = await sharedRead(job.project)
       if (revision !== job.revision) throw Error('Floor changed. Retry analysis on the latest project.')
+      const plan = await orientUnfinished(saved)
       if (!local || !(await value('queue/' + id))) return
       const result = await read({ image: plan.image, brief: brief(plan) }, AbortSignal.timeout(230000))
       const body = JSON.stringify(result)
