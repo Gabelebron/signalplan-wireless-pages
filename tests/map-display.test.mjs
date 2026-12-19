@@ -7,6 +7,7 @@ import { colors, fitBox, svgContents } from '../studio/map.mjs'
 import { apInventory, bars, cableSummary, panel, sizeText } from '../studio/ui.mjs'
 import { previewDrawing } from '../studio/preview.mjs'
 import { report, schedule } from '../studio/storage.mjs'
+import { hazlocColor } from '../studio/markers.mjs'
 
 function floor() {
   const p = makePlan('Cable test', 1200, 600)
@@ -136,6 +137,38 @@ test('fit reserves room for labels on phone and desktop, including a full-sheet 
     const margins = [-f.x, f.x + f.w - p.w, -f.y, f.y + f.h - p.h].map((m) => m / f.unit - pad)
     const controls = width < 660 ? [12, 12, 55, 89] : [78, 32, 64, 87]
     margins.forEach((m, i) => assert.ok(m >= controls[i] - 1e-7))
+  }
+})
+
+test('HazLoc markers stay distinct in the workspace, cable view, schedule and printed maps', () => {
+  const p = floor()
+  p.aps[0].model = 'AP-565EX'
+  p.aps.push({ id: 16, x: 1100, y: 400, model: 'AP-565EX' }, { id: 17, x: 180, y: 190 })
+  const s = state(p)
+  for (const view of ['drawing', 'coverage']) {
+    const svg = svgContents(p, { ...s, view }, 1)
+    assert.ok(svg.includes('class="pin"><polygon'))
+    assert.ok(svg.includes('fill="' + hazlocColor + '"'))
+    assert.match(svg, /HazLoc · AP-565EX/)
+  }
+  const wired = svgContents(p, s, 1)
+  assert.equal(wired.split('stroke="' + hazlocColor + '"').length - 1, 2)
+  for (const color of Object.values(colors)) assert.ok(wired.match(new RegExp('<polygon [^>]*fill="' + color + '"')))
+  assert.match(panel(p, s), /Hazardous location · AP-565EX/)
+  const [header, first, second, other] = schedule(p, s)
+  assert.equal(first[1], 'AP-565EX')
+  assert.deepEqual([first, second, other].map(r => r[header.indexOf('HazLoc model')]), ['Yes', 'Yes', ''])
+  const paper = {}
+  globalThis.document = { getElementById: () => paper }
+  globalThis.window = { print() {} }
+  try {
+    report(p, s)
+    assert.match(paper.innerHTML, /2 × HazLoc · AP-565EX/)
+    assert.match(paper.innerHTML, /Orange hexagons/)
+    assert.equal(paper.innerHTML.match(/<br>HazLoc<\/td>/g).length, 2)
+  } finally {
+    delete globalThis.document
+    delete globalThis.window
   }
 })
 

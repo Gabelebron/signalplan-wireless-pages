@@ -3826,6 +3826,34 @@ dialog:has(.layoutReview) .modalBody {
   height: 10px;
   border-radius: 50%;
 }
+.areaSummary i.hazloc {
+  width: 12px;
+  border-radius: 0;
+  clip-path: polygon(0 50%, 25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%);
+}
+.hazlocTag {
+  display: block;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-left: 3px solid #bc5000;
+  border-radius: 4px;
+  background: #fff5e9;
+  color: #743900;
+  line-height: 1.45;
+  font-size: 11px;
+}
+.hazlocTag b {
+  display: block;
+}
+#proposalMap [data-review-ap] {
+  cursor: pointer;
+}
+#proposalMap [data-review-ap]:is(:hover, :focus-visible) .pin {
+  transform: scale(1.16);
+}
+.model span {
+  min-width: 0;
+}
 .apInventory {
   padding: 12px 0;
 }
@@ -3879,8 +3907,16 @@ dialog:has(.layoutReview) .modalBody {
 .apFields {
   margin: 10px 0 6px;
   display: grid;
-  grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
   gap: 6px;
+}
+.apInventory, .part:has(> .apFields) {
+  container-type: inline-size;
+}
+@container (max-width: 285px) {
+  .apFields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .apFields label {
   display: grid;

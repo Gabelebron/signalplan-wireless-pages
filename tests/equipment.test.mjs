@@ -6,9 +6,10 @@ import { equipment, editEquipment, radio, survey, cable, checkAll, areaColors } 
 import { observations } from '../studio/analysis.mjs'
 import { calculateLayout, selectDensity, editProposal, prepareLayout } from '../studio/planning.mjs'
 import { brief, applyDesign, preferences } from '../studio/preferences.mjs'
-import { layoutTools, apInventory, bars } from '../studio/ui.mjs'
-import { layoutReview } from '../studio/preview.mjs'
+import { layoutTools, apInventory, bars, areaSummary } from '../studio/ui.mjs'
+import { layoutReview, previewDrawing } from '../studio/preview.mjs'
 import { svgContents } from '../studio/map.mjs'
+import { hazlocColor, hazlocModel, markerColor } from '../studio/markers.mjs'
 import { schedule } from '../studio/storage.mjs'
 import { designForm } from '../studio/design.mjs'
 
@@ -119,6 +120,67 @@ test('manual area and model edits pin the mount, affect signal and survive valid
   editEquipment(a, 'area', '')
   assert.equal(equipment(p, a).model, 'AP-635')
   assert.throws(() => validate({ ...p, aps: [{ ...a, model: 'bad' }] }))
+})
+
+test('HazLoc is an explicit model and keeps the area, height, room, route and other APs through save and replan', () => {
+  const p = floor()
+  p.spaces = [{ x: 0, y: 0, w: p.w, h: p.h, kind: 'warehouse' }]
+  p.cfg.heights = { office: 3, warehouse: 9.144, rack: 'auto', extra: 0 }
+  const [a, b] = p.aps
+  a.room = 'MDF1'
+  a.via = [{ x: 130, y: 190 }]
+  const original = structuredClone(p)
+  const wire = cable(p, a)
+  assert.ok(p.aps.every(t => equipment(p, t).model === 'AP-634'))
+  assert.ok(editEquipment(a, 'model', hazlocModel))
+  const hw = equipment(p, a)
+  assert.equal(hw.model, 'AP-565EX')
+  assert.equal(hw.area, 'warehouse')
+  assert.equal(hw.height, 9.144)
+  assert.equal(hw.gain, 5.4)
+  assert.equal(a.locked, true)
+  assert.deepEqual(cable(p, a), wire)
+  assert.deepEqual(b, original.aps[1])
+  assert.deepEqual(p.cfg, original.cfg)
+  assert.equal(markerColor(hw), hazlocColor)
+  assert.ok(!Object.values(areaColors).includes(hazlocColor))
+  const summary = areaSummary(p)
+  assert.match(summary, /Warehouse <b>1<\/b>/)
+  assert.match(summary, /HazLoc <b>1<\/b>/)
+  assert.match(designForm(p), /HazLoc · AP-565EX/)
+  const saved = validate(JSON.parse(JSON.stringify(p)))
+  assert.deepEqual(saved.aps, p.aps)
+  const result = calculateLayout(saved)
+  for (const layout of Object.values(result.choices)) {
+    assert.deepEqual(layout.aps.filter(ap => equipment(p, ap).model === hazlocModel), [a])
+  }
+  editEquipment(a, 'model', '')
+  assert.equal(equipment(p, a).model, 'AP-634')
+  assert.doesNotMatch(areaSummary(p), /HazLoc/)
+})
+
+test('clickable preview APs support a HazLoc override, recheck both grids and leave the original untouched', () => {
+  const p = floor()
+  p.aps[0].locked = true
+  const original = structuredClone(p)
+  const preview = calculateLayout(p)
+  const i = preview.floor.aps.findIndex(a => a.id === 1)
+  const edited = editProposal(preview, i, 'model', hazlocModel)
+  assert.deepEqual(p, original)
+  assert.equal(preview.floor.aps[i].model, undefined)
+  assert.deepEqual(edited.floor.aps.map(a => [a.x, a.y]), preview.floor.aps.map(a => [a.x, a.y]))
+  for (const mode of ['balanced', 'standard']) {
+    const choice = selectDensity(edited, mode)
+    assert.equal(choice.floor.aps.find(a => a.id === 1).model, hazlocModel)
+    assert.equal(choice.stats.primary, survey(choice.floor).primary)
+    const fine = survey(choice.floor, 180)
+    assert.deepEqual(choice.fine, { checked: fine.primary, samples: fine.n })
+    const state = { ...choice, view: 'coverage', extraRooms: [] }
+    assert.match(layoutReview(p, state), /fine grid/)
+    assert.match(previewDrawing(state), /data-review-ap="\d+" aria-label="AP 01 · HazLoc AP-565EX"/)
+    assert.doesNotMatch(previewDrawing({ ...state, marking: 'IDF' }), /data-review-ap=/)
+    assert.match(apInventory(choice.floor, state, true), /value="AP-565EX" selected>HazLoc · AP-565EX/)
+  }
 })
 
 test('the area policy and antenna estimate are explicit in preferences and the AI brief', () => {

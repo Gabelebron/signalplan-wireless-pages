@@ -1,5 +1,6 @@
 import { validHeights } from './heights.mjs'
 import { account } from './team.mjs'
+import { modelLabel } from './markers.mjs'
 import { models, materials, defaults, useArea, effectiveGain } from './engine.mjs'
 import { inFeet, fromFeet } from './units.mjs'
 
@@ -21,7 +22,7 @@ export const choices = {
   rackLoad: { 'Light rack': 'Light · 4 dB', 'Stocked rack': 'Stocked · 9 dB', 'Dense rack': 'Dense · 16 dB' },
   priority: { balanced: 'Whole floor', aisles: 'Warehouse aisles', zones: 'Priority areas' },
   redundancy: { single: 'One AP at target', dual: 'Aim for two APs' },
-  model: Object.fromEntries(Object.keys(models).map((x) => [x, 'Aruba ' + x])),
+  model: Object.fromEntries(Object.keys(models).map((x) => [x, 'Aruba ' + modelLabel(x)])),
 }
 export const fallback = {
   facility: 'mixed',

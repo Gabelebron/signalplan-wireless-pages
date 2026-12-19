@@ -629,7 +629,7 @@ function calculateInBackground(plan, signal) {
       }
     }
     try {
-      worker = new Worker(new URL('./placement-worker.mjs?v=32', import.meta.url), { type: 'module' })
+      worker = new Worker(new URL('./placement-worker.mjs?v=33', import.meta.url), { type: 'module' })
       signal.addEventListener('abort', cancel, { once: true })
       worker.onmessage = ({ data }) => finish(data.layout, data.error)
       worker.onerror = (e) => {
@@ -737,6 +737,15 @@ function showDensity(proposal, preference, keep = false) {
   preview.heat = heatImage(preview.stats, preview.floor.cfg.target)
   preview.error = ''
   drawPreview(keep)
+}
+function openPreviewAP(index) {
+  if (!preview || preview.base !== p || preview.marking || !preview.floor.aps[index]) return
+  preview.selection = { kind: 'aps', index }
+  preview.listOpen = true
+  drawPreview()
+  const field = modal.querySelector('[data-ap-index="' + index + '"][data-ap-field="model"]')
+  field?.closest('.apCard')?.scrollIntoView({ block: 'center' })
+  field?.focus({ preventScroll: true })
 }
 function markPreview(e, svg) {
   if (!preview?.marking || preview.base !== p) return
@@ -1493,7 +1502,7 @@ function help() {
   <li><b>Check the scale.</b> D1, D2 and similar tags identify measurements. When enough agree, a preview opens automatically after AI analysis. If asked for a distance, select a printed length and check the two endpoints, or click two points and enter the distance in feet.</li>
   <li><b>Check heights.</b> AI looks for AP, ceiling and rack heights. Choose Edit heights to set the warehouse and office separately. “I don’t know” shows how coverage changes at different heights with the same APs. An estimated warehouse mount can be 3 ft above the tallest rack. Select a rack on the drawing to set its height and contents. Confirm mounting heights and vertical cable travel on site.</li>
   <li><b>Compare layouts.</b> ${layoutNames.balanced} is our default. It aims to use fewer APs. ${layoutNames.standard} may use extra APs to fill more gaps. Mark priority areas to protect them and check the map before applying. Choose a goal of one or two APs at each location. The 2+ APs figure shows the estimated area served by two or more APs at your signal target. Compare layouts reopens these controls without an AI request.</li>
-  <li><b>Check the preview.</b> Open AP list to check every mount. Blue means office and purple means warehouse. In Cabling, check the ring for the area and the center for cable status. Change the area or model to correct a guess. Corrections pin that location. Use Drawing to inspect walls and rack rows. Choose Add MDF or Add IDF and click its location on the map. Repeat for additional rooms. The preview recalculates APs and cable runs.</li>
+  <li><b>Check the preview.</b> Click an AP or open AP list. Blue means office and purple means warehouse. For a hazardous location, choose <b>HazLoc · AP-565EX</b> under Model on the individual AP. It becomes an orange hexagon. Changing area or model pins the AP. In Cabling, the ring keeps the marker color and the center shows cable status. Use Drawing to inspect walls and rack rows. Choose Add MDF or Add IDF and click its location on the map. Repeat for additional rooms. The preview recalculates APs and cable runs.</li>
   <li><b>Save the layout.</b> Choose Apply estimate or Apply layout. Coverage shows estimated signal. Cabling lists runs in feet. Click a run to trace tray bends and check allowances. Verify scale, mount heights, coverage and routes on site.</li>
   <li><b>Make changes.</b> After applying, choose Add IDF to mark another room. Cable lengths update and AP locations stay put. Use Compare layouts to review a new placement. Add one AP manually waits for a map click. Manually placed or moved APs stay pinned until you unpin them.</li></ol>
   <details><summary>Why are there no APs yet?</summary><p>Wait for the scan to finish. After AI analysis the preview opens automatically. If you closed it, choose Review layout. Check the estimated size and the building outline before applying. If the scale is uncertain, zoom to a long printed distance, click its two endpoints, enter the length in feet and choose Use distance. Adding an MDF locates the cable origin. Apply the preview to see the APs in Coverage and runs in Cabling.</p></details>
@@ -2033,6 +2042,8 @@ async function action(cmd) {
 }
 document.addEventListener('click', (e) => {
   const drawing = e.target.closest('#proposalMap')
+  const marker = e.target.closest('[data-review-ap]')
+  if (drawing && marker && !preview?.marking) return openPreviewAP(+marker.dataset.reviewAp)
   if (drawing) return markPreview(e, drawing)
   const actionId = e.target.closest('[data-act]')?.dataset.act
   if (actionId) action(actionId).catch(fail)
@@ -2297,6 +2308,10 @@ map.addEventListener('pointerup', (e) => {
   }
 })
 document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.hasAttribute('data-review-ap')) {
+    e.preventDefault()
+    return openPreviewAP(+e.target.dataset.reviewAp)
+  }
   if (e.key === 'Escape') {
     const hint = [...(modal.open ? modal : $('layoutBar')).querySelectorAll('.modeHint')].find(
       (el) => !el.hidden && getComputedStyle(el).visibility === 'visible',

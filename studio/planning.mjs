@@ -122,7 +122,12 @@ export function editProposal(proposal, index, field, value) {
     const aps = layout.aps.slice()
     aps[i] = { ...aps[i] }
     if (!editEquipment(aps[i], field, value)) return proposal
-    updated[key] = evaluate(floor, aps)
+    const edited = evaluate(floor, aps)
+    // The budget comparison is invalid after a hardware override. Recheck
+    // these exact mounts on the finer grid without running the optimizer.
+    const fine = survey({ ...floor, aps }, 180)
+    if (fine) edited.fine = { checked: fine.primary, samples: fine.n }
+    updated[key] = edited
     seen.set(layout, updated[key])
   }
   return selectDensity({ ...proposal, choices: updated, counts: undefined }, proposal.density)

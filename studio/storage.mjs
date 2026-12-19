@@ -6,6 +6,7 @@ import { sheetNotes } from './height-ui.mjs'
 import { percent, equipment, verticalCable, areaNames, channelLimit } from './engine.mjs'
 import { avantorLogo, esc, sizeText } from './ui.mjs'
 import { ft, toFeet } from './units.mjs'
+import { hazlocNote, isHazloc, modelLabel } from './markers.mjs'
 
 export function download(p, ext, body, type) {
   const url = URL.createObjectURL(new Blob([body], { type })),
@@ -49,6 +50,7 @@ export function schedule(p, s) {
       'Assignment',
       'Height source',
       'Height estimated',
+      'HazLoc model',
     ],
     ...p.aps.map((a, i) => {
       const w = s.wires[i],
@@ -78,6 +80,7 @@ export function schedule(p, s) {
         a.area || a.model ? 'Manual correction' : hw.reason,
         hw.heightSource,
         hw.heightEstimated ? 'Yes' : 'No',
+        isHazloc(hw) ? 'Yes' : '',
       ]
     }),
   ]
@@ -103,7 +106,7 @@ export function report(p, s) {
   const columns = [0, 1, 18, 4, 2, 3, 5, 6, 8, 11, 13, 15, 17]
   const hardware = p.aps.map((a) => equipment(p, a))
   const mix = [...new Set(hardware.map((h) => h.model))]
-    .map((id) => hardware.filter((h) => h.model === id).length + ' × ' + id)
+    .map((id) => hardware.filter((h) => h.model === id).length + ' × ' + modelLabel(id))
     .join(' · ')
   document.getElementById('paper').innerHTML =
     `<article><div class="reportTitle">${avantorLogo}<h1>SignalPlan &nbsp; / &nbsp; ${esc(mapTitle(p))}</h1></div>
@@ -116,10 +119,10 @@ export function report(p, s) {
   ${sheetNotes(p, true)}${profile.warnings.map((warning) => '<p>' + esc(warning) + '</p>').join('')}
   <p>Radio ${c.power} dBm · 5 GHz gain by AP as listed below · Client ${c.client} dBm at ${ft(c.device)} · Reserve ${c.margin} dB · Path loss n = ${c.exponent} · ${p.walls.length} walls · ${p.racks.length} racks</p>
   <p>${esc(choices.facility[d.facility])} · ${esc(choices.primaryDevice[d.primaryDevice])} · ${esc(choices.priority[d.priority])} · ${esc(choices.redundancy[d.redundancy])} · ${p.zones?.length || 0} priority areas</p>
-  <p>Blue marks offices and purple marks warehouse areas. Check automatic assignments. ${hardware.some((h) => h.assumed) ? 'AP-634 assumes a direct-mounted AP-ANT-311 with 5 dBi net planning gain.' : ''}</p>
+  <p>Blue marks office APs and purple marks warehouse APs. ${hardware.some(isHazloc) ? 'Orange hexagons mark HazLoc AP-565EX units. ' + hazlocNote : ''} Check automatic assignments. ${hardware.some((h) => h.assumed) ? 'AP-634 assumes a direct-mounted AP-ANT-311 with 5 dBi net planning gain.' : ''}</p>
   <p>Planning estimates only. Validate the drawing, materials, power, antenna patterns, interference, capacity and roaming with an on-site survey.</p></article>
   <article><div class="reportTitle">${avantorLogo}<h2>${esc(mapTitle(p))} · Copper routes</h2></div>${map('cabling')}
-  <p>Green runs pass both cable limits. Red runs exceed at least one limit. Dashed lines are right-angle estimates. Solid lines follow user waypoints.</p>
+  <p>Green runs pass both cable limits. Red runs exceed at least one limit. ${hardware.some(isHazloc) ? 'An orange ring identifies a HazLoc AP.' : ''} Dashed lines are right-angle estimates. Solid lines follow user waypoints.</p>
   <p>Plan distance + ${c.heights ? 'AP height + ' + ft(c.heights.extra) + ' extra vertical' : ft(c.rise) + ' rise and drop'} + ${ft(c.slack)} loops ≤ 295.3 ft. Add ${ft(c.cords)} total for patch cords at both ends of each run for a channel ≤ ${ft(channelLimit(c))}. Verify pathways and certify installed cable.</p>
   <p>Coordinates are feet from the upper left of the coverage bounds. Review all routes and crossings.</p></article>
   <div class="reportTitle">${avantorLogo}<h2>${esc(mapTitle(p))} · AP and cable schedule</h2></div><table><thead><tr>${columns.map((i) => '<th>' + table[0][i] + '</th>').join('')}</tr></thead><tbody>${table
@@ -127,6 +130,7 @@ export function report(p, s) {
     .map((r) => '<tr>' + columns.map((i) => {
       if (i === 15 && r[i] === 'ok') return '<td class="ok">Pass</td>'
       if (i === 15 && r[i] === 'over') return '<td class="over">Over</td>'
+      if (i === 1 && isHazloc({ model: r[i] })) return '<td><b>AP-565EX</b><br>HazLoc</td>'
       return '<td>' + esc(r[i]) + '</td>'
     }).join('') + '</tr>')
     .join('')}</tbody></table>`

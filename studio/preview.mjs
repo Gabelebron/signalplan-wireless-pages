@@ -31,7 +31,7 @@ export function previewDrawing(preview) {
   const svg = svgContents(floor, state, unit, true)
     .replaceAll('id="', 'id="proposal-')
     .replaceAll('url(#', 'url(#proposal-')
-  return `<svg id="proposalMap" role="img" aria-label="Proposed ${view} map with ${floor.aps.length} access points" viewBox="${box}" class="${marking ? 'locating' : ''}">${svg}</svg>`
+  return `<svg id="proposalMap" role="${marking ? 'img' : 'group'}" aria-label="Proposed ${view} map with ${floor.aps.length} access points" viewBox="${box}" class="${marking ? 'locating' : ''}">${svg}</svg>`
 }
 
 // Avoid rounding a narrow miss up to the target in the comparison.
@@ -46,7 +46,7 @@ function layoutMetrics(preview) {
     return `<div class="previewMetrics" aria-live="polite"><div><strong>${floor.aps.length}</strong>Proposed APs</div><div><strong>${percent(stats.primary, stats.n)}</strong>Est. coverage</div></div>`
   const card = (key) => {
     const { aps, stats } = choices[key]
-    const check = preview.counts?.find(r => r.count === aps.length)
+    const check = preview.counts?.find(r => r.count === aps.length) ?? choices[key].fine
     const detail = check?.samples ? `<br>${coverage(check.checked, check.samples)} fine grid` : ''
     return `<div aria-current="${key === density}"><span>${layoutNames[key]}</span><strong>${aps.length} AP${aps.length === 1 ? '' : 's'}</strong>${coverage(stats.primary, stats.n)} coverage${detail}</div>`
   }
@@ -54,7 +54,14 @@ function layoutMetrics(preview) {
 }
 
 function countComparison({ counts, choices, floor, minSecondary }, original) {
-  if (!counts?.length) return ''
+  if (!counts?.length) {
+    const current = choices?.[floor.layoutDensity]
+    if (!current?.fine) return ''
+    const below = current.fine.checked < Math.ceil(0.97 * current.fine.samples) ||
+      current.stats.primary < Math.ceil(0.97 * current.stats.n)
+    return note(below ? 'This edit leaves coverage below 97%. Review the gaps before applying.'
+      : 'Coverage updated for the selected hardware. AP positions are unchanged.', below ? 'warn' : '')
+  }
   const recommended = choices.balanced.aps.length
   const full = choices.standard.aps.length
   const lean = counts.find(r => r.count === recommended)
@@ -159,12 +166,12 @@ export function layoutReview(original, preview, before) {
   const message = marking
     ? 'Click the ' + marking + ' location on the floor. APs and runs will update.'
     : view === 'drawing'
-      ? 'Review the floor boundary, walls and rack rows.'
+      ? 'Review the boundary, walls and racks. Click an AP to change its model.'
       : view === 'cabling'
         ? hasRooms
           ? 'Green runs pass both limits. Red runs exceed a limit. Dashed lines show estimated routes.'
           : 'Select Add MDF or Add IDF, then click its location on the map.'
-        : 'Estimated 5 GHz signal at ' + c.target + ' dBm · Red areas are below target.'
+        : 'Estimated 5 GHz signal at ' + c.target + ' dBm · Red areas are below target. Click an AP to change its model.'
   const details =
     (before ? row('Current coverage', percent(before.primary, before.n)) : '') +
     (stats.focusTotal

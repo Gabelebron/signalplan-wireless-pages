@@ -2,10 +2,10 @@ import { heightSummary, rackField, canEnterUpright, rackNotes } from './height-u
 import { mapName } from './maps.mjs'
 import { icons } from './icons.mjs'
 import { teamMode } from './team.mjs'
-import { rackStyle } from './preferences.mjs'
+import { choices, rackStyle } from './preferences.mjs'
+import { hazlocModel, hazlocNote, isHazloc, markerColor, markerColors, markerNames, markerType, modelLabel } from './markers.mjs'
 import {
   equipment,
-  areaColors,
   areaNames,
   useArea,
   models,
@@ -226,10 +226,12 @@ export function layoutTools(p, s, review = false) {
 export function areaSummary(p) {
   if (!p.aps.length) return ''
   const all = p.aps.map((a) => equipment(p, a))
-  return `<div class="areaSummary">${Object.keys(areaNames)
+  const types = all.map(markerType)
+  return `<div class="areaSummary" aria-label="AP markers">${Object.keys(markerNames)
+    .filter(key => key !== 'hazloc' || types.includes(key))
     .map(
       (key) =>
-        `<span><i style="background:${areaColors[key]}"></i>${areaNames[key]} <b>${all.filter((h) => h.area === key).length}</b></span>`,
+        `<span><i class="${key}" style="background:${markerColors[key]}"></i>${markerNames[key]} <b>${types.filter(type => type === key).length}</b></span>`,
     )
     .join('')}</div>`
 }
@@ -253,8 +255,9 @@ function apFields(p, a, i) {
       : 'Integrated'
   return `<div class="apFields">
     ${control('area', 'Area', areaNames, areaNames[detected.area])}
-    ${control('model', 'Model', Object.fromEntries(Object.keys(models).map((id) => [id, id])), assigned.model)}
-    </div><small class="apEvidence">${hw.reason}${a.model ? ' · Model selected manually' : ''}<br>${antenna} · ${hw.gain} dBi · ${ft(hw.height)} high${hw.heightEstimated ? ' (est.)' : ''}</small>`
+    ${control('model', 'Model', Object.fromEntries(Object.keys(models).map(id => [id, modelLabel(id)])), modelLabel(assigned.model))}
+    </div>${isHazloc(hw) ? `<small class="hazlocTag"><b>Hazardous location · ${hw.model}</b> ${hazlocNote}</small>` : ''}
+    <small class="apEvidence">${hw.reason}${a.model ? ' · Model selected manually' : ''}<br>${antenna} · ${hw.gain} dBi · ${ft(hw.height)} high${hw.heightEstimated ? ' (est.)' : ''}</small>`
 }
 export function apInventory(p, s, review = false) {
   if (!p.aps.length)
@@ -267,18 +270,19 @@ export function apInventory(p, s, review = false) {
   const mix = Object.keys(models)
     .map((id) => [id, all.filter((h) => h.model === id).length])
     .filter(([, n]) => n)
-    .map(([id, n]) => n + ' × ' + id)
+    .map(([id, n]) => n + ' × ' + modelLabel(id))
     .join(' · ')
   return `<div class="apInventory">
     <div class="inventoryLead">${review ? '' : modelMenu(p.cfg)}<b>${mix}</b>${areaSummary(p)}
     <p>${useArea(p.cfg) ? 'Auto uses AP-635 in offices and AP-634 in warehouses.' : 'Auto uses ' + p.cfg.model + ' across this map.'} Corrections pin the AP.${review ? ' Edits follow this location when it exists in both layouts. Apply to save.' : ' Select an AP number to see its details or unpin it.'}</p>
-    ${s.view === 'cabling' ? '<p>The ring shows the area. A green center passes both cable limits. Red exceeds a limit.</p>' : ''}
+    <p>For a hazardous location, choose <b>HazLoc · AP-565EX</b> under Model on that AP. Look for the orange hexagon.</p>
+    ${s.view === 'cabling' ? '<p>The ring keeps the marker color. A green center passes both cable limits. Red exceeds a limit.</p>' : ''}
     </div>
     ${p.aps
       .map((a, i) => {
         const h = all[i],
           wire = s.wires?.[i]
-        return `<article class="apCard" style="--area-color:${areaColors[h.area]}">
+        return `<article class="apCard" style="--area-color:${markerColor(h)}">
       <div class="apLine">${btn((review ? 'previewPick:' : 'pick:aps:') + i, '', apLabel(a), 'apNumber', `title="Find ${apLabel(a)} on map"`)}<b>${h.model}</b>${a.locked ? icon('Pin', 13) : ''}
       <span class="${wire?.status || ''}">${wire ? roomLabel(wire.room) + ' · ' + ft(wire.total) : 'No run'}</span></div>
       ${apFields(p, a, i)}</article>`
@@ -290,13 +294,13 @@ function modelMenu(c) {
   const selected = useArea(c) ? 'auto' : c.model
   const items = {
     auto: 'By area · 635 / 634',
-    ...Object.fromEntries(Object.keys(models).map((id) => [id, 'Aruba ' + id])),
+    ...choices.model,
   }
   return `<label class="model">${icon('Wifi', 20)}
   <span><select aria-label="Access point model" id="model" name="model" data-cfg>${Object.entries(items)
     .map(([id, label]) => `<option ${id === selected ? 'selected' : ''} value="${id}">${label}</option>`)
     .join('')}</select>
-  <small>${useArea(c) ? 'AP-635 office · AP-634 warehouse' : models[c.model].label}</small></span>${icon('ChevronDown', 16)}</label>`
+  <small>${useArea(c) ? 'AP-635 office · AP-634 warehouse' : c.model === hazlocModel ? 'Hazardous location · whole floor' : models[c.model].label}</small></span>${icon('ChevronDown', 16)}</label>`
 }
 function gain(c) {
   return `<div class="antennaChoice">${num('gain', 'AP-634 net gain (optional)', c.gain, 'dBi', ...limits.gain, 'any', 'data-cfg placeholder="5"')}<small>Leave blank to use 5 dBi for the AP-ANT-311. Verify the external antenna before installation.</small></div>`
@@ -761,7 +765,7 @@ function scaleCard(p, s) {
   <p>${details}</p>
   ${ev.supplemental ? '<p>Excluded ' + ev.supplemental + ' other reading' + (ev.supplemental === 1 ? '' : 's') + ' from this estimate. Check them below.</p>' : ''}
   <details class="measurementList" ${!ev.canPreview || s.refIndex != null ? 'open' : ''}><summary>Check dimensions · D1–D${refs.length}</summary>
-  <p>D labels mark lengths. Click one to see its endpoints. Circular blue markers show APs after placement.</p>
+  <p>D labels mark lengths. Click one to see its endpoints. Numbered markers show APs after placement.</p>
   <div class="refs">${controls}</div>
   ${s.refIndex != null && refs[s.refIndex] ? btn('allRefs', 'Maximize', 'Show all dimensions', 'link') : ''}
   </details>
@@ -1011,7 +1015,7 @@ function inspect(p, s) {
     body =
       sect(
         'Access point',
-        row('Hardware', 'Aruba ' + equipment(p, q).model) +
+        row('Hardware', 'Aruba ' + modelLabel(equipment(p, q).model)) +
           apFields(p, q, i) +
           '<small class="apEvidence">Changing area or model pins this AP for replanning.</small>' +
           row('Mounting height', ft(equipment(p, q).height)) +
