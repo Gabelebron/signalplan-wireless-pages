@@ -1794,7 +1794,9 @@ async function action(cmd) {
     case 'export':
       return dialog(
         'Export current map',
-        menu('print', 'Printer', 'Print or save PDF', 'Coverage map, routes and AP schedule') +
+        menu('cablerPdf', 'Cable', 'Cabler handoff · PDF', 'Numbered floor plan and closet-by-AP cable schedule') +
+          menu('materialsXlsx', 'Sheet', 'AP materials · Excel', 'Printable parts, licenses, antennas, mounts and AP list') +
+          menu('print', 'Printer', 'Print or save PDF', 'Coverage map, routes and AP schedule') +
           menu('csv', 'Sheet', 'Cable schedule', 'CSV for installers and spreadsheets') +
           menu(
             'json',
@@ -1804,6 +1806,21 @@ async function action(cmd) {
           ) +
           note('Files include floor plan details. Share only with the intended team.'),
       )
+    case 'cablerPdf':
+    case 'materialsXlsx': {
+      const plan = p
+      const pdf = id === 'cablerPdf'
+      busy(pdf ? 'Preparing cabler handoff' : 'Preparing AP materials')
+      const { takeoff } = await import('./takeoff.mjs')
+      const data = takeoff(plan)
+      const bytes = pdf
+        ? await (await import('./cabler.mjs')).cablerPdf(data)
+        : (await import('./materials.mjs')).materialsXlsx(data)
+      download({ name: data.title.slice(0, 140) }, pdf ? 'cabler.pdf' : 'materials.xlsx', bytes,
+        pdf ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      modal.close()
+      return
+    }
     case 'csv':
       modal.close()
       return csv(p, s)

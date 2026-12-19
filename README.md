@@ -119,6 +119,15 @@ Click the AP on the drawing and choose **HazLoc · AP-565EX** in its **Model** d
 
 The preview updates both coverage grids without moving APs. The print report and CSV identify the selected model. Verify the area classification and regional variant before ordering. [HPE lists R4W63A as the US AP-565EX](https://buy.hpe.com/us/en/networking/wireless-devices/wlan-access-points/hpe-aruba-networking-ap%E2%80%91565ex-us-802-11ax-dual-2x2-radio-internal-omni-antennas-outdoor-hazloc-ap/p/r4w63a).
 
+## Export a cabling plan or equipment list
+
+Open a map, apply the AP layout and select **Export**. Each file covers the current map. Generating a file leaves the shared project unchanged.
+
+- **Cabler handoff · PDF** puts numbered locations on a clean floor plan. The schedule gives each AP's model, closet, mounting height, estimated link and channel lengths, routing method and length check. Print on 11 × 17 or fit to smaller paper. A leader connects a displaced number to the original location. The colors identify hardware models. Orange hexagons mark AP-565EX units. Without scale or a closet the lengths stay pending. Verify routes, mounting surfaces and classification on site.
+- **AP materials · Excel** makes a printable Materials sheet and an AP list. The model dropdowns on the second sheet recalculate quantities in Excel. Edits stay in the file. The reference order includes one five-year Central Foundation subscription per AP, four AP-ANT-311 antennas per AP-634, one universal bracket per AP-634 or AP-635 rounded up to ten-packs, and one separate H1 or H2 mount per AP-565EX. Confirm regional part numbers, antenna choice, license availability and fixing type before purchase. Check site-specific power, enclosures, support and cabling separately.
+
+The existing coverage report, cable CSV and editable JSON backup are still available in **Export**.
+
 ## Calculation notes
 
 - Coordinates use pixels in the rendered drawing or isolated panel. One uniform pixels-per-metre factor supplies all physical distances. PDF text extraction recognizes conventional 1:n ratios and feet/inch scales. Resized sheets and perspective photos need a reliable physical reference.
