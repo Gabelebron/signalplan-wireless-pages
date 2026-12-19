@@ -304,10 +304,11 @@ export async function compileHandoff(floors, guide, logoBytes) {
   const detailCount = 20
   const pageCount = edition.pages + floors.reduce((n, d) => n + 1 + Math.ceil(d.rows.length / detailCount), 0)
   const toc = doc.getPage(0)
-  await label(toc, name, 54, 715, 12, 310, true, blue)
+  // Keep the page references on their own line for long uploaded drawing names.
+  await label(toc, name, 54, 720, 12, 499, true, blue)
   label(toc, 'Job maps p. ' + edition.mapPage + '   /   Field sheets pp. ' + start + '–' + pageCount,
-    365, 715, 9.5, 186, false, blue)
-  await label(overview, name, 54, 657, 16, 398, true, blue)
+    54, 708, 9, 499, false, blue)
+  await label(overview, name, 54, 657, 16, 390, true, blue)
   label(overview, first.date, 462, 657, 10, 90)
   label(overview, totals.join('    /    '), 54, 635, 12, 499, true)
   const widths = [52, 322, 125]
