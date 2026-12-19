@@ -1,4 +1,4 @@
-import { radio, grid, tooClose, checkAll, distance, cable } from './engine.mjs?v=28'
+import { radio, grid, prioritySamples, tooClose, checkAll, distance, cable } from './engine.mjs?v=28'
 import { coverageLimits } from './balance.mjs?v=28'
 import { gapSites } from './gap-sites.mjs?v=31'
 
@@ -75,7 +75,7 @@ export function compareCounts(plan, candidates, initial, spread, baseline) {
   const goal = Math.ceil(0.97 * n)
   // An independent, offset grid catches aisles that fall between heat-map
   // samples. Cache qualifying indices only for mounts actually tried.
-  const fine = grid(plan, 180).cells
+  const fine = prioritySamples(plan, grid(plan, 180)).cells
   const fineGoal = Math.ceil(0.97 * fine.length)
   const fineHits = new Uint16Array(fine.length)
   function validateGrid(list) {
@@ -276,7 +276,7 @@ export function compareCounts(plan, candidates, initial, spread, baseline) {
   const quality = (r) => r.primary + (dual ? 0.7 : 0.02) * r.secondary - r.lost * 50 - r.deep * 5
   // Shortlist moves using uncovered samples. Trial scores always use both
   // complete grids, even when the shortlist uses a subset of the gaps.
-  function rankMoves(row) {
+  function rankMoves(row, margin = false) {
     use(row.list)
     validateGrid(row.list)
     const missing = fine.filter((_, i) => !fineHits[i])
@@ -286,7 +286,11 @@ export function compareCounts(plan, candidates, initial, spread, baseline) {
     for (const s of pool) {
       let gain = 0
       if (row.primary < goal) for (const i of s.good) if (!hits[i]) gain++
-      if (row.checked < fineGoal) {
+      if ((margin || row.checked < fineGoal) && s.fine && step === 1) {
+        let extra = 0
+        for (const i of s.fine) if (!fineHits[i]) extra++
+        gain += extra * n / fine.length
+      } else if (margin || row.checked < fineGoal) {
         for (const q of probes) {
           if ((s.ap.x - q.x) ** 2 + (s.ap.y - q.y) ** 2 <= rf.radius2 &&
               rf.predict(s.ap, q) >= target) gain += step * n / fine.length
@@ -314,6 +318,57 @@ export function compareCounts(plan, candidates, initial, spread, baseline) {
       }
     }
     return best
+  }
+  // For borderline passing layouts, spend available map margin on actual
+  // fine-grid gaps. Never change a saved layout or loosen the guardrails.
+  function strengthen(row) {
+    if (row.list === saved || dual || row.checked >= fine.length * 0.98 || row.checked < fineGoal ||
+        row.primary < goal || row.count > 64) return row
+    const floor = Math.max(minimumCoverage(row.count), row.primary - Math.floor(0.005 * n))
+    const overlap = Math.max(limits.minSecondary, row.secondary - Math.floor(0.035 * n))
+    validateGrid(row.list)
+    const protectedFine = []
+    for (let i = 0; i < fine.length; i++) if (fine[i].priority > 1 && fineHits[i]) protectedFine.push(i)
+    for (let pass = 0; pass < 3; pass++) {
+      let best = row
+      const moves = rankMoves(row, true)
+      const seen = new Map()
+      for (const { s, old } of moves) {
+        if ((seen.get(old) || 0) >= 16) continue
+        seen.set(old, (seen.get(old) || 0) + 1)
+        for (const t of old ? [old] : row.list) {
+          if (t.ap.locked || distance(t.ap, s.ap) > spacing) continue
+          const trial = measure(row.list.map(v => v === t ? s : v))
+          if (trial.lost || trial.deep || trial.primary < floor || trial.secondary < overlap ||
+              protectedFine.some(i => !fineHits[i])) continue
+          if (trial.checked > best.checked ||
+              (trial.checked === best.checked && trial.secondary > best.secondary && trial.primary >= best.primary))
+            best = trial
+        }
+      }
+      if (best === row) break
+      row = best
+    }
+    // Recover overlap locally where the stronger coverage allows it.
+    for (let j = 0; j < row.count; j++) {
+      const old = row.list[j]
+      if (old.ap.locked) continue
+      use(row.list)
+      change(old, -1)
+      marginal(0.25)
+      let best = row
+      const choices = pool.filter(s => distance(s.ap, old.ap) < spacing * 0.5)
+        .map(s => ({ s, score: gain(s) })).sort((a, b) => b.score - a.score)
+      for (const { s } of choices.slice(0, 5)) {
+        if (row.list.some((v, k) => j !== k && collides(s, v))) continue
+        const trial = measure(row.list.map(v => v === old ? s : v))
+        if (trial.lost || trial.deep || trial.primary < row.primary || trial.checked < row.checked ||
+            trial.secondary <= best.secondary || protectedFine.some(i => !fineHits[i])) continue
+        best = trial
+      }
+      row = best
+    }
+    return row
   }
   function recover(row) {
     if (row.primary >= goal && row.checked >= fineGoal) return row
@@ -442,6 +497,26 @@ export function compareCounts(plan, candidates, initial, spread, baseline) {
     if (!rejection(existing)) {
       rows.push(existing)
       best = existing
+    }
+  }
+  const stronger = strengthen(best)
+  if (stronger !== best) {
+    const i = rows.indexOf(best)
+    rows[i] = best = stronger
+    if (i === 0) {
+      full = stronger
+      protect(full)
+    }
+    // A change in the reference geometry calls for another check below it.
+    for (let j = i + 1; j < rows.length; j++) {
+      let row = measure(rows[j].list)
+      if (j === i + 1 && rejection(row)) {
+        const alternate = restoreOverlap(smaller(stronger))
+        if (!rejection(alternate) || quality(alternate) > quality(row)) row = alternate
+      }
+      row.reason = rejection(row)
+      rows[j] = row
+      if (!row.reason) best = row
     }
   }
   while (rows.at(-1).count > Math.max(minimum, best.count - 2)) {
