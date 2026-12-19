@@ -1,17 +1,9 @@
 import { mountProfile, trialHeights } from './heights.mjs?v=22'
 import { fromFeet, inFeet } from './units.mjs'
-import { balanceSpacing, coverageLimits } from './balance.mjs?v=22'
+import { balanceSpacing } from './balance.mjs?v=24'
+import { compareCounts } from './counts.mjs?v=24'
 import { scaleEvidence } from './dimensions.mjs'
-import {
-  radio,
-  equipment,
-  distance,
-  editEquipment,
-  optimize,
-  cable,
-  checkAll,
-  survey,
-} from './engine.mjs?v=22'
+import { radio, equipment, editEquipment, optimize, cable, checkAll, survey } from './engine.mjs?v=24'
 
 export function featureSelection(p) {
   const a = p.suggestions
@@ -133,51 +125,25 @@ export function editProposal(proposal, index, field, value) {
     updated[key] = evaluate(floor, aps)
     seen.set(layout, updated[key])
   }
-  return selectDensity({ ...proposal, choices: updated }, proposal.density)
-}
-// Compare the saved positions on the same scale, radio model, obstacles,
-// priorities and cable routes as this preview. Do not accept a smaller
-// count alone as evidence that a layout still works.
-function savedChoice(plan, standard, balanced) {
-  const { aps, cfg } = plan
-  if (
-    !aps.length ||
-    cfg.redundancy === 'dual' ||
-    aps.length >= standard.aps.length ||
-    aps.length > balanced.aps.length
-  )
-    return
-  const saved = evaluate(plan, aps)
-  if (
-    saved.wires.some((w) => w?.status === 'over') ||
-    aps.some(
-      (a, i) =>
-        !a.locked && (saved.issues[i].length || plan.rooms.some((r) => distance(r, a) < plan.ppm * 1.5)),
-    )
-  )
-    return
-  const { minPrimary, minSecondary } = coverageLimits(standard.stats)
-  const stats = saved.stats
-  if (stats.primary < minPrimary || stats.secondary < minSecondary) return
-  if (standard.stats.cells.some((q, i) => q.priority > 1 && q.count && !stats.cells[i].count)) return
-  return saved
+  return selectDensity({ ...proposal, choices: updated, counts: undefined }, proposal.density)
 }
 
 export function calculateLayout(plan) {
   if (!plan?.ppm || !radio(plan)) return null
-  const proposed = optimize(plan)
+  const sites = []
+  const proposed = optimize(plan, sites)
   if (!proposed.aps.length) return null
   const floor = { ...plan, aps: proposed.aps }
   const byMount = new Map()
   const originalStats = survey(floor, 90, byMount)
   if (!originalStats) return null
-  const balanced = balanceSpacing(floor, originalStats, byMount)
-  const original = evaluate(floor, floor.aps, originalStats)
-  const trimmed = balanced === floor.aps ? original : evaluate(floor, balanced)
-  const choices = { standard: original, balanced: savedChoice(plan, original, trimmed) ?? trimmed }
-  const sameLayout = choices.balanced === original
+  const spread = balanceSpacing(floor, originalStats, byMount)
+  const { standard, balanced, counts, minSecondary } = compareCounts(plan, sites, floor.aps, spread, originalStats)
+  const full = evaluate(floor, standard, standard === floor.aps ? originalStats : undefined)
+  const sameLayout = balanced === standard
+  const choices = { standard: full, balanced: sameLayout ? full : evaluate(floor, balanced) }
   return selectDensity(
-    { floor, choices, sameLayout, unwired: proposed.unwired },
+    { floor, choices, counts, minSecondary, sameLayout, unwired: proposed.unwired },
     plan.layoutDensity ?? 'balanced',
   )
 }

@@ -2806,6 +2806,37 @@ dialog:has(.layoutReview) .modalBody {
   background: #edf5ff;
   border-color: #98bff8;
 }
+.countComparison {
+  margin: 0 0 12px;
+  font-size: 12px;
+}
+.countComparison summary {
+  color: #124eaf;
+  cursor: pointer;
+  font-weight: 640;
+  padding-block: 4px;
+}
+.countComparison table {
+  width: 100%;
+  margin-top: 9px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.countComparison th,
+.countComparison td {
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+  padding: 6px 4px;
+}
+.countComparison :is(th, td):last-child {
+  text-align: left;
+  padding-left: 10px;
+}
+.countComparison .recommended {
+  color: #075a48;
+  background: #e6f7f0;
+  font-weight: 680;
+}
 @media (max-width: 760px) {
   .layoutMetrics {
     margin: 6px 0;

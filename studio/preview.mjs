@@ -45,6 +45,35 @@ function layoutMetrics(preview) {
   return `<div class="layoutMetrics" aria-live="polite" role="group" aria-label="Estimated coverage by layout">${card('balanced')}${card('standard')}</div>`
 }
 
+function countComparison({ counts, choices, floor, minSecondary }, original) {
+  if (!counts?.length) return ''
+  const recommended = choices.balanced.aps.length
+  const full = choices.standard.aps.length
+  const below = choices.standard.stats.primary < choices.standard.stats.n * 0.97
+  const saved = original.aps.length - recommended
+  const summary = saved > 0 ? saved + ' fewer than saved' : counts.length + (counts.length === 1 ? ' option' : ' options')
+  const rows = counts.map((r) => {
+    const chosen = r.count === recommended
+    const status = r.reason || (chosen ? (below ? 'Best fit' : 'Standard') : r.count === full ? 'Full' : 'Pass')
+    return `<tr${chosen ? ' class="recommended"' : ''}><th scope="row">${r.count}</th><td>${percent(r.primary, r.n)}</td><td>${percent(r.secondary, r.n)}</td><td>${esc(status)}</td></tr>`
+  }).join('')
+  const overlap = percent(minSecondary, choices.standard.stats.n)
+  const rule = floor.cfg.redundancy === 'dual'
+    ? 'Keep each first and second signal provided by Full Coverage.'
+    : (below ? '' : 'Keep at least 97% coverage, within 2 percentage points of Full Coverage. ') +
+      'Protect priority locations and keep at least ' + overlap + ' overlap.'
+  return `${below ? note('Full Coverage is below 97%. Check the gaps before applying. Smaller layouts must keep every covered point.', 'warn') : ''}
+    <details class="countComparison">
+      <summary>Compare AP counts · ${summary}</summary>
+      <p>Avantor Standard uses the fewest APs found within the limits. ${rule}</p>
+      <table aria-label="Estimated coverage by AP count">
+        <thead><tr><th scope="col">APs</th><th scope="col">1+ AP</th><th scope="col">2+ APs</th><th scope="col">Check</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <p>Coverage (1+) and overlap (2+) use the same ${floor.cfg.target} dBm target. The check names the first limit missed. Percentages are rounded.</p>
+    </details>`
+}
+
 function densityPanel(preview, original) {
   const { floor, stats } = preview
   let pair
@@ -172,6 +201,7 @@ export function layoutReview(original, preview, before) {
             ? `<div class="densityTitle"><b>Proposed APs</b>${btn('previewList', '', 'Back to summary', 'link')}</div>${warnScale ? note('Verify the estimated scale before applying.', 'warn') : ''}${apInventory(p, preview, true)}`
             : `<div class="previewModel">${useArea(c) ? 'By area · AP-635 / AP-634' : 'Aruba ' + esc(c.model)} · ${esc(mapTitle(p))}</div>
         ${layoutMetrics(preview)}
+        ${countComparison(preview, original)}
         ${heightSummary(p, true, preview.trials)}
         ${estimate?.assumed || /assumes millimeters/i.test(p.source) ? note('Assuming millimeters · ' + sizeText(p) + '. Verify a printed distance and the outline before applying.', 'warn') : ''}
         ${areaSummary(p)}${densityPanel(preview, original)}

@@ -609,7 +609,7 @@ function calculateInBackground(plan, signal) {
       }
     }
     try {
-      worker = new Worker(new URL('./placement-worker.mjs?v=22', import.meta.url), { type: 'module' })
+      worker = new Worker(new URL('./placement-worker.mjs?v=24', import.meta.url), { type: 'module' })
       signal.addEventListener('abort', cancel, { once: true })
       worker.onmessage = ({ data }) => finish(data.layout, data.error)
       worker.onerror = (e) => {
@@ -665,7 +665,7 @@ async function autoPlan(extraRooms, view = 'coverage', goal, mode, heights) {
   placement = job
   dialog(
     'Calculating AP positions',
-    '<div class="loader"></div><p class="muted" role="status">Checking ' +
+    '<div class="loader"></div><p class="muted" role="status">Comparing AP counts and placements. Checking ' +
       plan.walls.length +
       ' walls and ' +
       plan.racks.length +

@@ -323,7 +323,8 @@ export function radio(p) {
   // The search radius is an upper bound. Each candidate and survey point
   // still uses its own hardware, including pinned exceptions to a site model.
   const strongest = Math.max(...Object.keys(models).map((model) => effectiveGain(c, model)))
-  const radius2 = (10 ** ((base + strongest - c.target) / slope) - vertical) * p.ppm ** 2
+  const reach = (target) => (10 ** ((base + strongest - target) / slope) - vertical) * p.ppm ** 2
+  const radius2 = reach(c.target)
   const hardware = new WeakMap()
   function settings(a) {
     let hw = hardware.get(a)
@@ -339,7 +340,7 @@ export function radio(p) {
     const squared = ((a.x - b.x) ** 2 + (a.y - b.y) ** 2) / p.ppm ** 2 + (height - c.device) ** 2
     return base + gain - slope * Math.log10(Math.max(1, squared)) - obstruction(p, a, b, height, c.device)
   }
-  return { predict, radius2, loss }
+  return { predict, radius2, loss, backupRadius2: reach(c.target - 5) }
 }
 export function grid(p, res = 76) {
   const frame = bounds(p.outline),
@@ -437,7 +438,7 @@ export function aisleSites(p, step) {
 }
 // Greedy weighted set cover. A hard cable limit prevents proposing unserviceable
 // APs. A second pass removes redundant mounts. Locked APs stay in place.
-export function optimize(p) {
+export function optimize(p, candidateSites) {
   const rf = radio(p)
   if (!rf) throw Error('Confirm the scale first.')
   const { cells, frame } = prioritySamples(p, grid(p, 78))
@@ -482,6 +483,7 @@ export function optimize(p) {
       unwired++
       continue
     }
+    candidateSites?.push(a)
     const list = coverage(a, reach)
     if (list.length)
       candidates.push({
