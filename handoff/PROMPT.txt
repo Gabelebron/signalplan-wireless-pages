@@ -1,0 +1,6 @@
+Continue my existing Avantor SignalPlan wireless planner. Open GitHub repo Gabelebron/signalplan-wireless-pages on the latest main branch. Read handoff/README.md first, then the root README.md and recent commits. You can read the handoff directly at
+https://raw.githubusercontent.com/Gabelebron/signalplan-wireless-pages/main/handoff/README.md
+
+If direct access fails, use the project ZIP or ask me to upload it. Work from the existing code and preserve the shared Firebase workspace. Keep private maps and credentials out of chat and GitHub. Never ask me to paste an API key.
+
+First confirm which version you could inspect, what’s live according to the handoff, how AI and local planning work together, and what still needs verification. If you have a terminal, run the documented tests. Wait for my next task before changing code, deploying, editing shared data or calling paid AI.

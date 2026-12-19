@@ -2,6 +2,8 @@
 
 [Open the team planner](https://gabelebron.github.io/signalplan-wireless-pages/)
 
+**Continuing on another computer?** Open the [project handoff](./handoff/README.md) and copy the [ChatGPT or Codex prompt](./handoff/PROMPT.txt). The [complete source ZIP](https://github.com/Gabelebron/signalplan-wireless-pages/archive/refs/heads/main.zip) includes the handoff and tests.
+
 ## Team workspace
 
 Use the full **@avantorsciences.com** work email and password for your approved account. Every signed-in teammate sees the same project list. Firebase Authentication handles credentials, and Realtime Database rules restrict the project paths to specific account IDs. The GitHub Pages site and its code remain public. The Firebase client configuration identifies the application and grants no data access by itself.
@@ -57,7 +59,7 @@ With the **1 AP** goal, Avantor Standard considers removing roughly 20% of Full 
 
 Avantor Standard also checks the saved layout with the current settings and obstacles. It may keep that layout when it uses no more APs than the trimmed layout, beats Full Coverage's AP count and passes the coverage, priority, spacing and cable checks. Existing pinned mount warnings remain visible. The **2 APs** goal keeps Full Coverage's first and second signals wherever present and considers up to about 15% fewer mounts. Both modes preserve pins and avoid over-limit new runs. These are planning estimates. Verify coverage and roaming on site.
 
-When the two proposals differ, use **AP density** in the preview to switch between them and compare the closest pair and two-AP coverage. Changing density does not contact OpenAI. Only applying a proposal changes the saved AP list.
+Use **AP layout** in the preview to switch between the two proposals and compare the closest pair and two-AP coverage. Changing layouts does not contact OpenAI. Only applying a proposal changes the saved AP list.
 
 Previewing a layout uses a local calculation. Aisle or zone priority changes the score for qualifying samples. The dual goal rewards a second AP at the target and reports the fraction reached by at least two. The overall coverage denominator stays the same. Priority coverage is reported separately. Physical channel and fixed-link ceilings always apply, including when a site limits channels further.
 
