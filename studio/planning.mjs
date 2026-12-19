@@ -1,7 +1,7 @@
 import { mountProfile, trialHeights } from './heights.mjs?v=22'
 import { fromFeet, inFeet } from './units.mjs'
 import { balanceSpacing } from './balance.mjs?v=24'
-import { compareCounts } from './counts.mjs?v=24'
+import { compareCounts } from './counts.mjs?v=25'
 import { scaleEvidence } from './dimensions.mjs'
 import { radio, equipment, editEquipment, optimize, cable, checkAll, survey } from './engine.mjs?v=24'
 

@@ -11,6 +11,11 @@ function verify(p) {
   const result = structuredClone(calculateLayout(p))
   const { counts, choices: { balanced, standard } } = result
   assert.equal(counts.find((row) => !row.reason).count, balanced.aps.length)
+  for (let offset = 1; offset <= 2; offset++) {
+    const count = balanced.aps.length - offset
+    if (count < Math.max(1, p.aps.filter((a) => a.locked).length)) break
+    assert.ok(counts.find((r) => r.count === count)?.reason, 'missing check below final recommendation')
+  }
   assert.equal(counts.at(-1).count, standard.aps.length)
   assert.ok(counts.every((r, i) => i === 0 || counts[i - 1].count < r.count))
   for (const choice of [balanced, standard]) {

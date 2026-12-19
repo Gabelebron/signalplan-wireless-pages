@@ -265,22 +265,25 @@ export function compareCounts(plan, candidates, initial, spread, baseline) {
   let next = full
   const minimum = Math.max(1, pins.length)
   const passes = first.length <= 24 ? 2 : 1
+  function smaller(seed) {
+    const count = seed.count - 1
+    const options = [improve(drop(seed.list), passes)]
+    if (!dual && seed.count <= 32 && rejection(options[0]))
+      for (const weight of [0.065, 0.15])
+        options.push(improve(drop(seed.list, weight), passes, weight))
+    if (staggered.length === count) options.push(measure(staggered), improve(staggered, passes))
+    const existing = saved?.length === count ? measure(saved) : null
+    if (existing && !rejection(existing)) return existing
+    if (existing) options.push(existing)
+    options.sort((a, b) => Number(!!rejection(a)) - Number(!!rejection(b)) || quality(b) - quality(a))
+    return options[0]
+  }
   // Keep trying through a pair of misses. A weak intermediate layout
   // can still lead to a better one after repositioning the remaining APs.
   for (let count = first.length - 1; count >= minimum; count--) {
-    const options = [improve(drop(next.list), passes)]
-    if (!dual && next.count <= 32 && rejection(options[0]))
-      for (const weight of [0.065, 0.15])
-        options.push(improve(drop(next.list, weight), passes, weight))
-    if (staggered.length === count) options.push(measure(staggered), improve(staggered, passes))
-    const existing = saved?.length === count ? measure(saved) : null
-    if (existing) options.push(existing)
-    options.sort((a, b) => Number(!!rejection(a)) - Number(!!rejection(b)) || quality(b) - quality(a))
-    next = options[0]
-    if (existing && !rejection(existing)) next = existing
-    next.reason = rejection(next)
+    next = smaller(next)
     rows.push(next)
-    if (!next.reason) best = next
+    if (!rejection(next)) best = next
     if (count <= first.length - 4 && count <= best.count - 2) break
   }
   for (let j = rows.length - 1; j > 0; j--) {
@@ -298,7 +301,6 @@ export function compareCounts(plan, candidates, initial, spread, baseline) {
   best = full
   // Recheck every option against the final reference, including a saved
   // layout that lies beyond the end of the descending search.
-  if (saved && saved.length < rows.at(-1).count) rows.push(measure(saved))
   for (let i = 1; i < rows.length; i++) {
     let row = restoreOverlap(measure(rows[i].list))
     if (saved?.length === row.count) {
@@ -307,6 +309,21 @@ export function compareCounts(plan, candidates, initial, spread, baseline) {
     }
     row.reason = rejection(row)
     rows[i] = row
+    if (!row.reason) best = row
+  }
+  // Restoring overlap can rescue the last count. Always test below the
+  // final recommendation, even when it came from a smaller saved layout.
+  if (saved && saved.length < rows.at(-1).count) {
+    const existing = measure(saved)
+    if (!rejection(existing)) {
+      rows.push(existing)
+      best = existing
+    }
+  }
+  while (rows.at(-1).count > Math.max(minimum, best.count - 2)) {
+    const row = restoreOverlap(smaller(rows.at(-1)))
+    row.reason = rejection(row)
+    rows.push(row)
     if (!row.reason) best = row
   }
   function mounts(row) {
