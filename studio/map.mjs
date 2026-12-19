@@ -95,6 +95,39 @@ export function fitBox(p, stage, zoom, pan) {
   return { unit, w, h, x, y, compact, usableWidth, usableHeight, view: [x, y, w, h].join(' ') }
 }
 
+// A printed map cannot be zoomed to separate an AP from a nearby closet.
+// Keep the APs and runs at their exact coordinates. Offset only the room tag.
+function printRoomTags(p, scale, box) {
+  const occupied = p.aps.map(a => ({ x: a.x, y: a.y, w: 16, h: 16 }))
+  const fits = ({ x, y, w, h }) =>
+    (!box || (x - w * scale >= box.left && x + w * scale <= box.right &&
+      y - h * scale >= box.top && y + h * scale <= box.bottom)) &&
+    !occupied.some(b => Math.abs(b.x - x) < (b.w + w + 2) * scale &&
+      Math.abs(b.y - y) < (b.h + h + 2) * scale)
+  return p.rooms.map(r => {
+    function place(x, y) {
+      const pin = { x, y, w: 14, h: 14 }
+      if (!fits(pin)) return
+      for (const side of [1, -1]) {
+        const name = { x, y: y + side * 22 * scale, w: roomLabel(r).length * 3.8, h: 7 }
+        if (!fits(name)) continue
+        occupied.push(pin, name)
+        return { x, y, caption: side * 22 + 4 }
+      }
+    }
+    const original = place(r.x, r.y)
+    if (original) return original
+    for (let radius = 22; radius <= 118; radius += 6) {
+      for (let i = 0; i < 16; i++) {
+        const angle = i * Math.PI / 8
+        const tag = place(r.x + Math.cos(angle) * radius * scale, r.y + Math.sin(angle) * radius * scale)
+        if (tag) return tag
+      }
+    }
+    return r
+  })
+}
+
 export function svgContents(p, state, unit, paper = false) {
   const { view, layer, tool, pending, selection: sel, stats: s, heat, wires, issues, proposals } = state
   const edit = tool === 'select',
@@ -203,6 +236,15 @@ export function svgContents(p, state, unit, paper = false) {
   const measured = (proposals && state.useBoundary && p.suggestions?.boundary) || outline
   html += dimensionLines(p, measured, state.dimensionUnit ?? unit, !paper && state.compact, measured !== p.outline)
   if (view !== 'drawing' || state.showPins || sel) {
+    const tags = paper && isWire && state.overlayOnly ? printRoomTags(p, scaled, state.overlayBox) : p.rooms
+    for (const [i, tag] of tags.entries()) {
+      const anchor = p.rooms[i]
+      if (tag.x === anchor.x && tag.y === anchor.y) continue
+      html += `<g class="room-leader" stroke="white">
+        <path d="${line(anchor, tag)}" stroke-width="${4 * scaled}"/>
+        <path d="${line(anchor, tag)}" stroke="#182f47" stroke-width="${1.8 * scaled}"/>
+        <circle cx="${anchor.x}" cy="${anchor.y}" r="${3 * scaled}" fill="#182f47" stroke-width="${scaled}"/></g>`
+    }
     html += p.aps
       .map((a, i) => {
         const open = active('aps', i) || (tool === 'route' && state.routeIndex === i),
@@ -236,12 +278,12 @@ export function svgContents(p, state, unit, paper = false) {
         (
           r,
           i,
-        ) => `<g transform="translate(${r.x} ${r.y}) scale(${scaled})" ${target('rooms', i)} aria-label="${roomLabel(r)}" ${edit ? 'tabindex="0" role="button"' : ''}>
+        ) => `<g transform="translate(${tags[i].x} ${tags[i].y}) scale(${scaled})" ${target('rooms', i)} aria-label="${roomLabel(r)}" ${edit ? 'tabindex="0" role="button"' : ''}>
       <title>${roomLabel(r)}</title>
       <g class="pin"><rect x="-13" y="-13" width="26" height="26" rx="6" stroke="${active('rooms', i) ? '#19cbab' : 'white'}" stroke-width="2.2" fill="#182f47"/>
       <path d="M-6 -6h12v5H-6zM-6 1h12v5H-6z" fill="none" stroke="white" stroke-width="1.3" stroke-linejoin="round"/>
       <path d="M-4 -3.5h2M-4 3.5h2" stroke="#53edcc" stroke-width="1.6"/></g>
-      <text text-anchor="middle" font-size="10.5" y="${roomCaption(r)}" font-weight="800" style="paint-order:stroke;stroke:#fff;stroke-width:3px" fill="#13263c">${state.overlayOnly || p.rooms.filter((m) => m.id.slice(0, 3) === r.id.slice(0, 3)).length > 1 ? roomLabel(r) : r.id.slice(0, 3)}</text></g>`,
+      <text text-anchor="middle" font-size="10.5" y="${tags[i].caption ?? roomCaption(r)}" font-weight="800" style="paint-order:stroke;stroke:#fff;stroke-width:3px" fill="#13263c">${state.overlayOnly || p.rooms.filter((m) => m.id.slice(0, 3) === r.id.slice(0, 3)).length > 1 ? roomLabel(r) : r.id.slice(0, 3)}</text></g>`,
       )
       .join('')
   }

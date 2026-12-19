@@ -305,7 +305,7 @@ function drawCabling(page, d, sheet, map, overlay, { rect, text, line }) {
   ring(left+291,markerColors.office,'Office')
   ring(left+373,markerColors.warehouse,'Warehouse')
   if (d.rows.some(q => q.model === 'AP-565EX')) ring(left+487,hazlocColor,'HazLoc')
-  text('Green and red apply to each run. Check the AP number where paths overlap.',left,61,11,muted)
+  text('Match overlapping paths by AP number. A short navy line points from an offset room label to the actual closet.',left,61,11,muted)
 
   text('Suggested lengths',sx,694,15,ink,true)
   text(sheet.rows[0].id + ' – ' + sheet.rows.at(-1).id,sx+sw,694,11,muted,true,'right')

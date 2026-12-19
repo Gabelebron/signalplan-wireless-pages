@@ -66,6 +66,7 @@ function cablingArtwork(p, wires) {
   const state = {
     view:'cabling', tool:'pan', selection:null, pending:[], wires,
     dimensionUnit:unit, overlayOnly:true,
+    overlayBox:{left:x,top:y,right:x+width*unit,bottom:y+height*unit},
   }
   const overlay = svgContents(p, state, unit * markerSize, true)
   // Render at print resolution. The dimensions and the cable paths share one transform.

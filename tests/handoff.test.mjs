@@ -144,6 +144,29 @@ test('all paths use the same unselected Cabling view as the editor, including tr
   assert.deepEqual(p,original)
 })
 
+test('print-only room leaders keep close APs readable without shifting either cable endpoint', () => {
+  const p = sample()
+  p.aps = [{ id: 1, x: 530, y: 250, room: 'MDF1' }, { id: 2, x: 750, y: 400, room: 'IDF1' }]
+  p.rooms = [{ id: 'MDF1', x: 520, y: 250 }, { id: 'IDF1', x: 750, y: 415 }]
+  const original = structuredClone(p)
+  const {cabling:{svg}, rows} = takeoff(p)
+  assert.equal((svg.match(/class="room-leader"/g)||[]).length,2)
+  for (const [i,r] of p.rooms.entries()) {
+    const ap = p.aps[i]
+    assert.ok(svg.includes('cx="' + r.x + '" cy="' + r.y + '"'))
+    assert.ok(svg.includes('translate(' + ap.x + ' ' + ap.y + ') scale('))
+    const tag = rows[i].room
+    const match = new RegExp('translate\\(([-.0-9]+) ([-.0-9]+)\\) scale\\(([.0-9]+)\\)"\\s+aria-label="' + tag + '"').exec(svg)
+    assert.ok(match)
+    assert.ok(Math.hypot(+match[1]-ap.x, +match[2]-ap.y) >= 32 * +match[3])
+    assert.deepEqual(rows[i].points[0], {x:r.x,y:r.y})
+    assert.deepEqual(rows[i].points.at(-1), {x:ap.x,y:ap.y})
+  }
+  const live = svgContents(p,{view:'cabling',tool:'pan',pending:[],wires:p.aps.map(a=>cable(p,a))},1)
+  assert.doesNotMatch(live,/room-leader/)
+  assert.deepEqual(p,original)
+})
+
 test('all rooms share one map and the legend never drops or repeats an AP across pages', () => {
   for (const n of [1,15,35,40,41,80,81,500]) {
     const d = floor('Warehouse',['IDF1','MDF1','IDF2'],n)
