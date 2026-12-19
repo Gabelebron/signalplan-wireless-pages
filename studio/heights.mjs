@@ -28,13 +28,28 @@ export function heightSettings(c) {
   return { warehouse: previous, office: previous, rack: 'auto', extra: Math.max(0, c.rise - c.height) }
 }
 
+// Keep full-sheet notes independent from AI findings on the cropped image.
+// A single unscoped rack type, mixed heights or an OCR guess needs review.
+export function printedHeight(p, key) {
+  if (!readingKeys.includes(key)) return
+  const ai = p.heightEvidence?.[key]
+  const sheet = p.sheetHeights
+  const g = sheet?.groups[key]
+  if (!g) return ai
+  if (sheet.multi || sheet.source === 'OCR') return ai
+  const [m] = g.values
+  if (g.values.length !== 1 || (ai && Math.abs(m - ai) >= 0.01)) return
+  if (key === 'rack' && !g.typical && g.count < 2 && !ai) return
+  return m
+}
+
 export function rackTop(p, r) {
   if (r.rackHeight === 'unknown') return null
   if (Number.isFinite(r.rackHeight)) return r.rackHeight
   if (Number.isFinite(r.readHeight)) return r.readHeight
   const fallback = p.cfg.heights?.rack
   if (fallback === 'unknown') return null
-  return Number.isFinite(fallback) ? fallback : (p.heightEvidence?.rack ?? null)
+  return Number.isFinite(fallback) ? fallback : (printedHeight(p, 'rack') ?? null)
 }
 export function rackSummary(p) {
   const known = p.racks.map((r) => rackTop(p, r)).filter(Number.isFinite)
@@ -51,13 +66,12 @@ export function rackSummary(p) {
 // for an estimate. An explicit mount is retained and conflicts are flagged.
 export function mountProfile(p) {
   const c = p.cfg,
-    h = c.heights,
-    evidence = p.heightEvidence || {}
+    h = c.heights
   const racks = rackSummary(p)
   function mount(area) {
     const choice = h?.[area]
-    const ceiling = evidence[area + 'Ceiling']
-    const printed = evidence[area + 'Mount']
+    const ceiling = printedHeight(p, area + 'Ceiling')
+    const printed = printedHeight(p, area + 'Mount')
     const make = (height, source, estimated = false) => ({ height, source, estimated, ceiling, printed })
     if (!h) return make(c.height, 'Saved floor setting')
     if (Number.isFinite(choice)) return make(choice, 'Entered')
@@ -73,7 +87,9 @@ export function mountProfile(p) {
   const warehouse = mount('warehouse'),
     office = mount('office')
   const warnings = []
-  if (h) {
+  if (p.sheetHeights?.groups.rack?.upright)
+    warnings.push('Upright height is the steel frame. Check the top of stored loads before relying on clearance.')
+  if (h || p.sheetHeights?.groups.rack) {
     if (racks.top && warehouse.height < racks.top + fromFeet(3) - 1e-6)
       warnings.push(
         warehouse.height <= racks.top

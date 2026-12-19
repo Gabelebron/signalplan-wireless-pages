@@ -2,6 +2,7 @@ import { mapTitle } from './maps.mjs'
 import { apLabel, roomLabel, svgContents } from './map.mjs'
 import { choices, preferences } from './preferences.mjs'
 import { mountProfile } from './heights.mjs'
+import { sheetNotes } from './height-ui.mjs'
 import { percent, equipment, verticalCable, areaNames, channelLimit } from './engine.mjs'
 import { avantorLogo, esc, sizeText } from './ui.mjs'
 import { ft, toFeet } from './units.mjs'
@@ -108,6 +109,7 @@ export function report(p, s) {
   <p>${t ? `${percent(t.primary, t.n)} at or above ${c.target} dBm · ${percent(t.secondary, t.n)} reached by 2+ APs · ${t.gaps} gaps in ${t.n} samples` : 'Coverage unavailable. Check the scale, APs, service area and antenna gain.'}</p>
   <p>Red and orange indicate weak samples. Turquoise and blue indicate stronger signal. Rack footprints and fully excluded areas are omitted. Mount-only restrictions retain signal samples.</p>
   <p>Warehouse APs ${ft(profile.warehouse.height)} (${profile.warehouse.source}) · Office APs ${ft(profile.office.height)} (${profile.office.source}) · ${profile.racks.known}/${profile.racks.count} rack heights known${profile.racks.top ? ' · Tallest ' + ft(profile.racks.top) : ''}. Verify estimated heights on site.</p>
+  ${sheetNotes(p, true)}${profile.warnings.map((warning) => '<p>' + esc(warning) + '</p>').join('')}
   <p>Radio ${c.power} dBm · 5 GHz gain by AP as listed below · Client ${c.client} dBm at ${ft(c.device)} · Reserve ${c.margin} dB · Path loss n = ${c.exponent} · ${p.walls.length} walls · ${p.racks.length} racks</p>
   <p>${esc(choices.facility[d.facility])} · ${esc(choices.primaryDevice[d.primaryDevice])} · ${esc(choices.priority[d.priority])} · ${esc(choices.redundancy[d.redundancy])} · ${p.zones?.length || 0} priority areas</p>
   <p>Blue marks offices and purple marks warehouse areas. Check automatic assignments. ${hardware.some((h) => h.assumed) ? 'AP-634 assumes a direct-mounted AP-ANT-311 with 5 dBi net planning gain.' : ''}</p>

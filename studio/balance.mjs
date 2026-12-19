@@ -1,4 +1,4 @@
-import { radio, distance, obstruction, tooClose, mountIssues, cable, edges } from './engine.mjs?v=21'
+import { radio, distance, obstruction, tooClose, mountIssues, cable, edges } from './engine.mjs?v=22'
 
 // Planning preferences for the one-AP goal. These bounds apply to the
 // actual floor samples, never to the rounded percentage shown in the UI.

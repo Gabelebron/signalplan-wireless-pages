@@ -9,11 +9,20 @@ const listFrom = (items) =>
     .sort((a, b) => b.updated - a.updated)
 export const sharedList = async () => listFrom(await value('catalog'))
 export const watchList = (fn, err) => watch('catalog', (items) => fn(listFrom(items)), err)
+export function syncStatus({ connected, writing, pending, failure, revision, latest }) {
+  if (failure) return 'Save failed'
+  if (connected === false) return 'Offline · Keep open'
+  if (writing || pending) return 'Saving to team…'
+  if (latest?.trashed || latest?.revision > revision) return 'New team version'
+  return revision ? 'Shared · Saved' : 'New shared project'
+}
 export async function sharedRead(id) {
   if (!validId(id)) throw Error('Invalid project link.')
   const [entry, image] = await Promise.all([value('projects/' + id), value('drawings/' + id)])
   if (!entry) throw Error('This shared project could not be opened.')
   if (entry.trashed) throw Error('This project is in Trash. Restore it from Projects to open it.')
+  if (!image || !Number.isSafeInteger(entry.revision) || entry.revision < 1)
+    throw Error('The shared drawing or revision is missing. Reopen Projects and check the saved map.')
   const plan = validate({ ...JSON.parse(entry.body), key: id, image: image === 'sample' ? '' : image || '' })
   return { plan, revision: entry.revision }
 }

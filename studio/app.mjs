@@ -39,8 +39,9 @@ import {
 import { inFeet, fromFeet } from './units.mjs'
 import { scaleEvidence, parseLength, mergeReferences } from './dimensions.mjs'
 import { omitDimensionLines, recheckDrawing } from './sheet.mjs'
-import { heightForm, readHeights, refreshHeights } from './height-ui.mjs'
-import { heightSettings } from './heights.mjs'
+import { heightForm, readHeights, refreshHeights, sheetNotes } from './height-ui.mjs'
+import { readSheetHeights, withSheetReadings } from './sheet-heights.mjs'
+import { heightSettings, mountProfile } from './heights.mjs'
 import {
   applyHeightReadings,
   paired,
@@ -48,6 +49,7 @@ import {
   disconnect,
   readAI,
   readLocal,
+  scanSheetHeights,
   recoverAnalysis,
 } from './analysis.mjs'
 import { download, report, csv } from './storage.mjs'
@@ -91,6 +93,7 @@ import {
   previousDrafts,
   seedLegacy,
   watchList,
+  syncStatus,
 } from './projects.mjs'
 
 const $ = (key) => document.getElementById(key)
@@ -158,6 +161,7 @@ function busy(text) {
   dialog(text, '<div class="loader"></div>')
 }
 let revision = 0,
+  connected,
   pendingWrite = null,
   writing,
   failure,
@@ -175,7 +179,11 @@ function mapInfo() {
   s.mapCount = p ? mapsFor(plans, projectId(p)).length || 1 : 0
   s.aiConnected = paired()
 }
-function updateStatus(status) {
+function currentStatus() {
+  return syncStatus({ connected, writing, pending: pendingWrite, failure, revision,
+    latest: plans.find((item) => item.id === p?.key) })
+}
+function updateStatus(status = currentStatus()) {
   mapInfo()
   s.saved = status
   if (p && account) $('top').innerHTML = top(p, s)
@@ -187,20 +195,23 @@ function persist() {
 }
 function drain() {
   if (writing || !pendingWrite || !account) return writing
-  updateStatus('Saving to team…')
+  updateStatus()
   const snapshot = pendingWrite,
+    owner = account,
     version = revision
   pendingWrite = null
   // Register our own write before Firebase echoes the catalog update to watchList.
-  writing = Promise.resolve()
-    .then(() => sharedWrite(snapshot, version))
+  const task = Promise.resolve()
+    .then(() => {
+      if (owner === account && writing === task) return sharedWrite(snapshot, version)
+    })
     .then((n) => {
-      if (p?.key !== snapshot.key) return
+      if (writing !== task || owner !== account || p?.key !== snapshot.key) return
       revision = n
       rememberPlan()
-      if (!pendingWrite) updateStatus('Shared · Saved')
     })
     .catch((e) => {
+      if (writing !== task || owner !== account || p?.key !== snapshot.key) return
       pendingWrite ??= snapshot
       failure = e
       updateStatus('Save failed')
@@ -208,12 +219,22 @@ function drain() {
       else notify('Not saved. Click Save failed to resolve it.')
     })
     .finally(() => {
+      if (writing !== task) return
       writing = null
       if (pendingWrite && !failure) drain()
+      else if (p && owner === account) {
+        updateStatus()
+        handleRemoteTrash()
+      }
     })
+  writing = task
   return writing
 }
 async function flushed() {
+  if (connected === false && (writing || pendingWrite) && !failure) {
+    await action('saveStatus')
+    return false
+  }
   while (writing) await writing
   if (failure) {
     saveProblem()
@@ -237,7 +258,7 @@ function saveProblem() {
 }
 const editingProject = () => modal.open && (incoming || $('projectForm'))
 window.addEventListener('beforeunload', (e) => {
-  if (writing || pendingWrite || managing || editingProject()) {
+  if (writing || pendingWrite || managing || editingProject() || (modal.open && preview?.base === p && p)) {
     e.preventDefault()
     e.returnValue = ''
   }
@@ -320,7 +341,7 @@ function openPlan(plan, fresh = false, version = 0) {
     s.view = 'drawing'
     s.tool = 'scale'
   }
-  s.saved = fresh ? 'Saving to team…' : version ? 'Shared · Saved' : 'New shared project'
+  s.saved = fresh ? 'Saving to team…' : currentStatus()
   if (fresh) persist()
   else rememberPlan()
   modal.close()
@@ -527,7 +548,6 @@ function addPoint(q) {
     if (t !== 'walls' && Math.min(r.w, r.h) < 1 * frame.unit) return notify('Choose two opposite corners.')
     const mat = { material: s.material, loss: s.loss }
     change(() => {
-      if (t === 'racks' && s.rackHeight) p.cfg.heights = heightSettings(p.cfg)
       p[t].push(
         t === 'walls'
           ? { a, b: q, ...mat }
@@ -589,7 +609,7 @@ function calculateInBackground(plan, signal) {
       }
     }
     try {
-      worker = new Worker(new URL('./placement-worker.mjs?v=21', import.meta.url), { type: 'module' })
+      worker = new Worker(new URL('./placement-worker.mjs?v=22', import.meta.url), { type: 'module' })
       signal.addEventListener('abort', cancel, { once: true })
       worker.onmessage = ({ data }) => finish(data.layout, data.error)
       worker.onerror = (e) => {
@@ -893,7 +913,7 @@ async function manageProject(kind, id, version, name) {
           for (const snapshot of [p, ...history, ...future])
             snapshot[kind === 'rename' ? 'name' : 'mapName'] = name
           revision = active.revision + 1
-          updateStatus('Shared · Saved')
+          updateStatus()
         } else await openShared(active.id, true)
       }
       if (kind === 'renameMap') return showMaps(group)
@@ -1070,7 +1090,20 @@ async function createImport(job, name) {
           importStatus(saved.length + 1 + ' of ' + entries.length + ' · ' + label + ' · ' + text, true)
       }
       status('Checking measurements on this device…')
-      const plan = file.copy || (await mapFile(file.file, file.doc, page))
+      const scanDetails = async (canvas) => {
+        if (!current()) return
+        job.ocr = new AbortController()
+        progress.innerHTML = btn('skipScan', 'ArrowRight', 'Skip height scan', 'link')
+        try {
+          return await scanSheetHeights(canvas, status, job.ocr.signal)
+        } catch {
+          // The original can be checked again from Drawing after import.
+        } finally {
+          job.ocr = null
+          progress.innerHTML = ''
+        }
+      }
+      const plan = file.copy || (await mapFile(file.file, file.doc, page, scanDetails))
       if (!current()) return
       assignMap(plan, name, label, group)
       if (!file.copy) {
@@ -1117,6 +1150,7 @@ async function createImport(job, name) {
 }
 
 function mergeMeasurements(plan, result, local) {
+  if (!plan.sheetHeights && result.sheetHeights?.source === 'OCR') plan.sheetHeights = result.sheetHeights
   plan.references = mergeReferences(plan.references || [], result.references)
   if (result.boundary && !plan.manualBoundary)
     plan.suggestions = { walls: [], racks: [], ...plan.suggestions, boundary: result.boundary }
@@ -1135,6 +1169,71 @@ function mergeMeasurements(plan, result, local) {
   ].slice(0, 40)
 }
 let activeScan
+// Recover evidence from an old source file without replacing the saved crop,
+// its coordinate system, the applied layout or any manually entered heights.
+let heightImport
+function closeHeightImport() {
+  const job = heightImport
+  heightImport = null
+  job?.controller.abort()
+  job?.doc?.loadingTask.destroy().catch(() => {})
+}
+async function checkHeightPdf(file, job) {
+  busy('Opening the original PDF')
+  const doc = await openPdf(file)
+  if (heightImport !== job || job.plan !== p || !modal.open) {
+    await doc.loadingTask.destroy()
+    return
+  }
+  job.doc = doc
+  if (doc.numPages === 1) return readHeightPage(1)
+  dialog('Which sheet shows the heights?',
+    '<label class="field">PDF page (1–' + doc.numPages + ')<input type="number" min="1" max="' +
+    doc.numPages + '" required id="heightPage" value="1"></label>' +
+    btn('heightPage', 'ScanSearch', 'Check this page', 'primary wide'))
+}
+async function readHeightPage(number) {
+  const job = heightImport
+  if (!job || job.plan !== p || !Number.isInteger(number) || number < 1 || number > job.doc.numPages) return
+  const current = () => job === heightImport && job.plan === p && modal.open
+  busy('Reading height labels')
+  const page = await job.doc.getPage(number)
+  const { items } = await page.getTextContent()
+  if (!current()) return
+  let readings = readSheetHeights(items)
+  if (!readings) {
+    const canvas = document.createElement('canvas')
+    const base = page.getViewport({ scale: 1 })
+    const viewport = page.getViewport({ scale: 3200 / Math.max(base.width, base.height) })
+    canvas.width = Math.ceil(viewport.width)
+    canvas.height = Math.ceil(viewport.height)
+    await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport }).promise
+    if (!current()) return
+    readings = await scanSheetHeights(canvas, (text) => {
+      if (current()) modal.querySelector('h2').textContent = text
+    }, job.controller.signal)
+  }
+  if (!current()) return
+  if (!readings) return dialog('No clear heights found',
+    '<p>Check the sheet for a labeled rack, ceiling or AP height. You can enter a known value in Edit heights.</p>' +
+    btn('close', 'ArrowLeft', 'Back to map', 'wide'))
+  const next = withSheetReadings(p, readings)
+  job.readings = next.sheetHeights
+  const profile = mountProfile(next)
+  dialog('Review sheet heights', '<div class="heightEditor"><h3>' + esc(mapTitle(p)) + '</h3>' +
+    '<p>Page ' + number + ' · Confirm this sheet belongs to the open map.</p>' + sheetNotes(next, true) +
+    '<p>Warehouse APs · ' + inFeet(profile.warehouse.height) + ' ft · ' + profile.warehouse.source +
+    '<br>Office APs · ' + inFeet(profile.office.height) + ' ft · ' + profile.office.source + '</p>' +
+    profile.warnings.map((s) => '<p class="heightWarn">' + esc(s) + '</p>').join('') +
+    (p.sheetHeights ? '<p>Saving replaces the previous readings with the values shown above.</p>' : '') +
+    '<p>Keep the drawing, scale, AP positions, routes and manual overrides. Automatic heights, signal and cable estimates may change. Mixed or unconfirmed readings need a manual choice.</p></div>' +
+    '<div class="split">' + btn('close', '', 'Cancel') + btn('acceptHeights', 'Check', 'Save heights', 'primary') + '</div>')
+}
+function heightError(error, job) {
+  if (heightImport !== job || !modal.open) return
+  closeHeightImport()
+  fail(error)
+}
 function aiDialog(message = '') {
   dialog('Analyze with OpenAI', connectionPanel(p || emptyDesign, message))
 }
@@ -1231,6 +1330,7 @@ async function analyzePlan(ai) {
       const scan = await readLocal(p, progress, controller.signal, hasRead).catch(() => null)
       if (p !== start || controller.signal.aborted || !$('scanStatus') || !modal.open) return
       if (scan) {
+        if (scan.sheetHeights) result.sheetHeights = scan.sheetHeights
         result.references = mergeReferences(scan.references, result.references)
         if (scan.boundary && !result.suggestions.boundary) result.suggestions.boundary = scan.boundary
         result.labels = [...scan.labels, ...(result.labels || [])]
@@ -1258,7 +1358,8 @@ async function analyzePlan(ai) {
       !result.references.length &&
       !geometry &&
       !result.review?.length &&
-      !result.labels?.length
+      !result.labels?.length &&
+      !result.sheetHeights
     ) {
       if (ai)
         change(() => {
@@ -1360,6 +1461,23 @@ async function action(cmd) {
       return aiDialog()
     case 'design':
       return showDesign()
+    case 'sheetHeights':
+      if (p && !modal.open) $('heightPdf').click()
+      return
+    case 'heightPage': {
+      const job = heightImport
+      if ($('heightPage')?.reportValidity())
+        return readHeightPage($('heightPage').valueAsNumber).catch((e) => heightError(e, job))
+      return
+    }
+    case 'acceptHeights': {
+      if (!heightImport?.readings || heightImport.plan !== p || !account) return
+      const readings = heightImport.readings
+      closeHeightImport()
+      modal.close()
+      change(() => { p.sheetHeights = readings })
+      return notify('Sheet heights added. AP positions kept. Check the estimates in Edit heights.')
+    }
     case 'designHeights':
       showDesign()
       $('height-warehouse')?.focus()
@@ -1432,11 +1550,19 @@ async function action(cmd) {
       if (!(await flushed())) return
       await disconnect()
       await signOut()
-      location.replace(location.pathname)
+      const url = new URL(location.href)
+      url.searchParams.delete('project')
+      location.replace(url)
       return
     }
     case 'saveStatus':
       if (failure) return saveProblem()
+      if (writing || pendingWrite || connected === false) {
+        return dialog('Team save status',
+          note(connected === false ? 'Offline. Keep this tab open and reconnect before refreshing.' :
+            'Keep this tab open until Shared · Saved appears. You can export a recovery file now.') +
+          btn('json', 'Download', 'Export recovery file', 'wide') + btn('close', 'ArrowLeft', 'Back to map', 'wide'))
+      }
       if (s.saved === 'New team version') return openShared(p.key)
       return projects()
     case 'retrySave':
@@ -1865,6 +1991,7 @@ modal.addEventListener('input', (e) => {
 })
 modal.addEventListener('close', () => {
   if (modal.open) return
+  closeHeightImport()
   placement?.abort()
   const returnToSetup = preview?.base === p && !!p?.image && !p?.aps.length && s.proposals
   preview = null
@@ -1875,6 +2002,15 @@ modal.addEventListener('close', () => {
     render()
   }
 })
+$('heightPdf').addEventListener('change', (e) => {
+  const [file] = e.target.files
+  e.target.value = ''
+  if (!file || !p || !account || incoming || activeScan || switching || managing || modal.open) return
+  if (file.size > 90 * 1024 * 1024) return notify('Choose a PDF under 90 MB.')
+  const job = { plan: p, controller: new AbortController() }
+  heightImport = job
+  checkHeightPdf(file, job).catch((e) => heightError(e, job))
+})
 $('file').addEventListener('change', (e) => {
   const files = [...e.target.files]
   e.target.value = ''
@@ -1883,7 +2019,7 @@ $('file').addEventListener('change', (e) => {
 document.addEventListener('dragover', (e) => {
   e.preventDefault()
   if (!e.dataTransfer.types.includes('Files')) return
-  if (editingProject() || preview || placement || activeScan) {
+  if (editingProject() || heightImport || preview || placement || activeScan) {
     e.dataTransfer.dropEffect = 'none'
     return
   }
@@ -1896,7 +2032,7 @@ document.addEventListener('drop', (e) => {
   e.preventDefault()
   if (!e.dataTransfer.types.includes('Files')) return
   stage.classList.remove('dragover')
-  if (editingProject() || preview || placement || activeScan) return
+  if (editingProject() || heightImport || preview || placement || activeScan) return
   intake([...e.dataTransfer.files]).catch(fail)
 })
 side.addEventListener('change', (e) => {
@@ -1946,10 +2082,7 @@ side.addEventListener('change', (e) => {
         if (input.checked) dest.rackHeight = 'unknown'
         else delete dest.rackHeight
       } else if (input.value === '') delete dest.rackHeight
-      else {
-        dest.rackHeight = fromFeet(input.valueAsNumber)
-        if (q) p.cfg.heights = heightSettings(p.cfg)
-      }
+      else dest.rackHeight = fromFeet(input.valueAsNumber)
     }
     if (q) return change(edit, true)
     edit()
@@ -2141,6 +2274,9 @@ function welcome(warning = '') {
 }
 function endSession(warning = '') {
   loadGeneration++
+  closeHeightImport()
+  connected = undefined
+  writing = null
   s.reviewFor = s.previewFor = null
   placement?.abort()
   preview = null
@@ -2169,13 +2305,17 @@ async function init(warning, user) {
   openingWorkspace()
   try {
     const requested = new URL(location.href).searchParams.get('project')
-    plans = await sharedList()
-    if (!plans.length) {
-      await seedLegacy()
-      plans = await sharedList()
-    }
-    if (admin) previous = await previousDrafts().catch(() => [])
+    let initial = await sharedList()
     if (user !== account) return
+    if (!initial.length) {
+      await seedLegacy()
+      initial = await sharedList()
+    }
+    if (user !== account) return
+    const drafts = admin ? await previousDrafts().catch(() => []) : []
+    if (user !== account) return
+    plans = initial
+    previous = drafts
     const old = previous.filter((x) => !alreadyShared(x))
     $('login').hidden = true
     $('top').hidden = false
@@ -2188,14 +2328,18 @@ async function init(warning, user) {
     })
     const current = activePlans()
     const deletedLink = plans.some((r) => r.id === requested && r.trashed)
-    if (current.length) {
+    const missingLink = requested && !plans.some((r) => r.id === requested)
+    if (current.length && !missingLink && !deletedLink) {
       const rec = current.find((r) => r.id === requested) || current[0]
       await openShared(rec.id, true)
     } else emptyWorkspace()
-    if (deletedLink) await projects(false, 'This project is in Trash. Restore it to open it.', true)
+    if (user !== account) return
+    if (missingLink) await projects(false, 'This map link is unavailable. Choose a shared map or check Trash.')
+    else if (deletedLink) await projects(false, 'This project is in Trash. Restore it to open it.', true)
     else if (!current.length || old.length) await projects()
     unsubscribeList = watchList(
       (items) => {
+        if (user !== account) return
         plans = items
         if (p && account && s.mapCount !== (mapsFor(plans, projectId(p)).length || 1)) {
           mapInfo()
@@ -2215,21 +2359,24 @@ async function init(warning, user) {
           !managing
         ) {
           if (modal.open || s.pending.length || drag || s.selection || s.tool !== 'select') {
-            updateStatus('New team version')
+            updateStatus()
             return
           }
-          const key = p.key
+          const key = p.key, base = p, generation = loadGeneration
+          updateStatus()
           readFloor(key)
             .then((item) => {
               if (
-                key === p?.key &&
+                p === base && generation === loadGeneration &&
                 !switching &&
                 !managing &&
                 !writing &&
                 !pendingWrite &&
                 !modal.open &&
                 !drag &&
+                !s.selection && s.tool === 'select' &&
                 !s.pending.length &&
+                item.revision >= (plans.find((r) => r.id === key)?.revision || 0) &&
                 item.revision > revision
               ) {
                 const view = s.view,
@@ -2241,21 +2388,22 @@ async function init(warning, user) {
                 notify('Updated from the team.')
               }
             })
-            .catch(() => updateStatus('New team version'))
+            .catch(() => {
+              if (p === base && generation === loadGeneration) updateStatus()
+            })
         }
       },
-      () => endSession('Workspace access changed. Please sign in again.'),
+      () => { if (user === account) endSession('Workspace access changed. Please sign in again.') },
     )
     stopAccess = watchConnectivity()
   } catch (e) {
-    endSession('Could not open the shared workspace. ' + e.message)
+    if (user === account) endSession('Could not open the shared workspace. ' + e.message)
   }
 }
 function watchConnectivity() {
   return sdk.onValue(sdk.ref(db, '.info/connected'), (snapshot) => {
-    if (!p) return
-    if (!snapshot.val()) updateStatus('Offline · Keep open')
-    else if (!writing && !pendingWrite && revision) updateStatus('Shared · Saved')
+    connected = snapshot.val()
+    if (p) updateStatus()
   })
 }
 listen(init).catch(() => showSignIn('Sign-in is unavailable. Check your connection and reload.', false))

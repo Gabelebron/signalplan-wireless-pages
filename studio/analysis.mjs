@@ -2,6 +2,7 @@ import { brief, rackStyle, notesOK } from './preferences.mjs'
 import { hosted, hostedRead } from './team.mjs'
 import { online, relayRead, startHost, stopHost } from './relay.mjs'
 import { distance, box, inside } from './engine.mjs'
+import { readSheetHeights } from './sheet-heights.mjs'
 import { validHeight, readingKeys, heightSettings } from './heights.mjs'
 import { printedRegions, regionSheet, regionLabel } from './regions.mjs'
 import { dimensionBands, numberSheet, bandAt } from './bands.mjs'
@@ -229,7 +230,7 @@ export function observations(p, raw) {
   }
 }
 
-async function recognize(source, progress, signal, regions) {
+async function recognize(source, progress, signal, regions, heightLines) {
   const { default: OCR } = await import('./ocr/tesseract.esm.min.js')
   const asset = (file) => new URL('./studio/ocr/' + file, document.baseURI).href
   let pass,
@@ -283,6 +284,11 @@ async function recognize(source, progress, signal, regions) {
         for (const paragraph of block.paragraphs || [])
           for (const line of paragraph.lines || []) {
             const words = line.words || []
+            if (heightLines && words.length && words.every((word) => word.confidence >= 65)) {
+              const label = { str: words.map((word) => word.text).join(' ') }
+              heightLines.push(label)
+              if (readSheetHeights([label], 'OCR')) continue
+            }
             if (regions?.bands) {
               for (const word of words) {
                 const { x0, y0, x1, y1 } = word.bbox
@@ -331,6 +337,12 @@ async function recognize(source, progress, signal, regions) {
     await worker.terminate()
   }
   return labels
+}
+export async function scanSheetHeights(canvas, progress, signal) {
+  const lines = []
+  await recognize(canvas, progress, signal, null, lines)
+  if (signal.aborted) return
+  return readSheetHeights(lines, 'OCR')
 }
 async function tickMeasurements(p, pixels, factor, progress, signal) {
   const bands = dimensionBands(pixels)
@@ -402,7 +414,8 @@ export async function readLocal(p, progress, signal, bandsOnly = false) {
     }
   }
   if (signal.aborted) return null
-  const labels = await recognize(canvas, progress, signal)
+  const lines = []
+  const labels = await recognize(canvas, progress, signal, null, lines)
   if (signal.aborted) return null
   const references = readDimensions(raster, labels, 'OCR')
   for (const r of references)
@@ -410,5 +423,5 @@ export async function readLocal(p, progress, signal, bandsOnly = false) {
       q.x /= factor
       q.y /= factor
     }
-  return { references, labels: [...new Set(labels.map((t) => t.label))].slice(0, 30) }
+  return { references, sheetHeights: readSheetHeights(lines, 'OCR'), labels: [...new Set(labels.map((t) => t.label))].slice(0, 30) }
 }

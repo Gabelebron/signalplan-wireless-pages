@@ -248,7 +248,7 @@ export async function openPdf(file) {
     globalThis.SIGNALPLAN_WORKER || new URL('./pdf.worker.min.mjs', document.baseURI).href
   return pdf.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise
 }
-export async function mapFile(file, doc, pageNumber = 1) {
+export async function mapFile(file, doc, pageNumber = 1, scanDetails) {
   let canvas = document.createElement('canvas'),
     ctx = canvas.getContext('2d', { alpha: false })
   let scale = null,
@@ -265,6 +265,10 @@ export async function mapFile(file, doc, pageNumber = 1) {
     scale = scaleFromText(content.items.map((t) => t.str).join(' '), ratio)
     scale.pxPerPoint = ratio
     sheet = analyzeSheet(canvas, content.items, viewport)
+    // A vector caption may be paired with raster elevations. Read them
+    // while the full page is available. Only the crop becomes a shared image.
+    if (sheet.frame && !sheet.sheetHeights && scanDetails)
+      sheet.sheetHeights = await scanDetails(canvas)
     canvas = sheet.canvas
     page.cleanup()
   } else {

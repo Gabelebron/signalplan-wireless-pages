@@ -1,4 +1,4 @@
-import { mountProfile, rackTop } from './heights.mjs'
+import { mountProfile, rackTop } from './heights.mjs?v=22'
 
 // Geometry is expressed in drawing pixels. Only confirmed ppm converts it to metres.
 export const models = {

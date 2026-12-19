@@ -213,6 +213,7 @@ export function layoutReview(original, preview, before) {
         }
       </div>
       <div class="previewActions">
+        <p>Preview only. Apply to save these AP positions to the team.</p>
         ${samePositions ? '<p>Keeps your saved AP positions.</p>' : original.aps.length ? '<p>Replaces unpinned APs and their routes. You can undo this.</p>' : ''}
         ${warnScale ? '<p class="mobileScale">Estimated scale · Verify a long distance on site.</p>' : ''}
         <div class="split">${btn('close', '', 'Cancel')}${btn('apply', 'Check', estimate ? 'Apply estimate' : 'Apply layout', 'primary', marking ? 'disabled' : '')}</div>

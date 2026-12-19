@@ -1,6 +1,6 @@
-import { mountProfile, trialHeights } from './heights.mjs'
+import { mountProfile, trialHeights } from './heights.mjs?v=22'
 import { fromFeet, inFeet } from './units.mjs'
-import { balanceSpacing, coverageLimits } from './balance.mjs?v=21'
+import { balanceSpacing, coverageLimits } from './balance.mjs?v=22'
 import { scaleEvidence } from './dimensions.mjs'
 import {
   radio,
@@ -11,7 +11,7 @@ import {
   cable,
   checkAll,
   survey,
-} from './engine.mjs?v=21'
+} from './engine.mjs?v=22'
 
 export function featureSelection(p) {
   const a = p.suggestions

@@ -1852,6 +1852,14 @@ dialog:has(.heightDialog) {
   color: #934b06;
   font-weight: 550;
 }
+.heightSummary summary,
+.heightEditor summary,
+.apEvidence summary {
+  cursor: pointer;
+  margin-top: 6px;
+  color: #075f9e;
+  font-size: 12px;
+}
 .heightScenario {
   margin: 8px 0 4px;
   font-size: 11px;
@@ -2585,6 +2593,7 @@ dialog:has(.library) {
   }
 }
 @media (max-width: 1150px) {
+  #saved.saving,
   #saved.error {
     display: inline-flex;
     position: fixed;
@@ -2595,6 +2604,12 @@ dialog:has(.library) {
     background: white;
     padding: 6px 12px;
     box-shadow: var(--shadow);
+  }
+  #saved:not(.saving, .error) {
+    display: inline-flex;
+    font-size: 0;
+    margin: 0;
+    padding: 0 3px;
   }
 }
 .guideBtn {

@@ -12,8 +12,9 @@ export const value = async (name) => (await sdk.get(path(name))).val()
 export const watch = (name, handler, error) => sdk.onValue(path(name), (s) => handler(s.val()), error)
 export const listen = async (next) => {
   sdk = await import('./firebase-sdk.mjs')
-  const emulate =
-    ['localhost', '127.0.0.1'].includes(location.hostname) && location.search.includes('emulate=1')
+  const local = ['localhost', '127.0.0.1'].includes(location.hostname)
+  const params = new URLSearchParams(location.search)
+  const emulate = local && params.get('emulate') === '1'
   const app = sdk.initializeApp(
     emulate
       ? {
@@ -28,8 +29,9 @@ export const listen = async (next) => {
   auth = sdk.initializeAuth(app, { persistence: sdk.browserSessionPersistence })
   db = sdk.getDatabase(app)
   if (emulate) {
-    sdk.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
-    sdk.connectDatabaseEmulator(db, '127.0.0.1', 9000)
+    const alternate = params.get('ports') === 'test'
+    sdk.connectAuthEmulator(auth, 'http://127.0.0.1:' + (alternate ? 19099 : 9099), { disableWarnings: true })
+    sdk.connectDatabaseEmulator(db, '127.0.0.1', alternate ? 19000 : 9000)
   }
   sdk.onAuthStateChanged(auth, async (user) => {
     hosted = false
@@ -40,12 +42,16 @@ export const listen = async (next) => {
       // Check membership before opening any old drafts or revealing team projects.
       await value('catalog')
     } catch {
+      if (account !== user) return
       return next('This login has no SignalPlan access, or the team database is unavailable.')
     }
+    if (account !== user) return
     try {
       await value('admin')
+      if (account !== user) return
       admin = true
     } catch {}
+    if (account !== user) return
     return next(null, user)
   })
 }

@@ -16,10 +16,10 @@
 
 | Item | Snapshot on December 18, 2026 |
 | --- | --- |
-| Application baseline | [`c5e97e0`](https://github.com/Gabelebron/signalplan-wireless-pages/commit/c5e97e00b8ee2124f2d554fb79f41b785145e16b) added AI height readings, per-area mounts, rack tops, coverage comparisons and cable changes. Later documentation commits can have a different SHA. |
-| Front end | GitHub Pages at the existing project URL. The published files matched the release. Updated module URLs used `v=21`. |
+| Application baseline | Version 22 adds full-sheet height readings, recovery for existing cropped maps and team save safeguards to the per-area height support in [`c5e97e0`](https://github.com/Gabelebron/signalplan-wireless-pages/commit/c5e97e00b8ee2124f2d554fb79f41b785145e16b). |
+| Front end | GitHub Pages at the existing project URL. Updated modules and the placement worker use `v=22`. |
 | Hosted AI | Firebase project `avantor-site-budget-planner`, functions codebase `signalplan`, callable `signalplanRead` in `us-central1`. The updated function was active and team hosting enabled at handoff. |
-| Validation | 92 Node tests passed across 13 test files. Desktop and mobile review, editing and saving were exercised with local Firebase emulators and simulated AI readings. |
+| Validation | 101 Node tests across 14 files passed. Separate Firebase emulator sessions checked map reopens, access, concurrent edits, disconnects and recovery. A full-page PDF import was checked locally with empty simulated AI height readings. |
 | Outstanding check | A new live OpenAI request on an approved drawing with known heights has **not** been verified for this release. The site and service deployment checks do not measure recognition accuracy. |
 
 The same repo serves the public site. No team drawings, customer exports, private account lists, access tokens or OpenAI secret belong in this handoff. The source ZIP is a code snapshot. Firebase holds the live records and access rules. Google Secret Manager holds the server credential.
@@ -59,6 +59,9 @@ Analysis saves findings to the shared floor. **Apply layout** or **Apply estimat
 
 ## Shared state and access
 
+- The PDF importer inspects the selected page before cropping. `studio/sheet-heights.mjs` extracts labeled dimensions with explicit units, including adjacent rotated fragments. The map stores `sheetHeights` separately from the AI response in `heightEvidence`. Save the typed measurements and counts only. Preserve the image and coordinates on recovery through **Drawing → Read heights from PDF**. Page-level elevations do not establish which load sits on which beam. Retain the frame warning and never use beam or pallet dimensions for scaling or automatic AP mounting.
+- A local Firebase event can precede the server acknowledgment. The save queue waits for the write promise, preserves newer pending edits and checks the current account and map. `syncStatus` prioritizes failures, offline state, outstanding writes and newer team versions before showing Saved. Draft previews still need Apply. There is no new browser store for unsaved maps.
+
 - `studio/team.mjs`, `signin.mjs` and `access.mjs` handle the Firebase session, team access check and work-email recovery flow. The reset address filter is a UI safeguard. Server rules determine data access. `scripts/rules.mjs` contains the rules template. Deployed rules and membership are managed separately.
 - `studio/projects.mjs` reads and writes under `signalplan/` in the existing Realtime Database. `catalog/{id}` holds listing metadata. `projects/{id}` holds the serialized body and revision. `drawings/{id}` holds the original image separately. `studio/maps.mjs` groups maps by `projectId`. The URL parameter `?project=` identifies a map key. Use `studio/schema.mjs` to validate saved files.
 - Preserve revision and conflict handling, undo, Trash, restore and the legacy recovery flow. Never reseed the database to fix a missing item without checking sign-in, the selected project, maps and Trash. Other applications share the Firebase project. Keep changes scoped to SignalPlan.
@@ -79,6 +82,8 @@ node --test tests/*.test.mjs
 With an extracted archive, skip the Git commands and run the tests in the extracted repo root. For a focused check, run `node --test tests/heights.test.mjs`. The [tests directory](../tests/) also covers scaling, AI observations, hardware, previews, placement, routes, authentication, project conflicts and grouping.
 
 For static inspection, run `python -m http.server 8295 --bind 127.0.0.1` and open `http://127.0.0.1:8295/`. **A normal localhost page still points to the configured Firebase project.** For isolated UI testing use `?emulate=1` on localhost with separately running demo Auth and Database emulators on ports 9099 and 9000, project `demo-signalplan`, synthetic users, rules and fixtures. The URL alone does not start or populate the emulators. The hosted AI client checks for the official Pages hostname.
+
+For the optional integration check, run disposable Firebase Auth and Realtime Database emulators for `demo-signalplan` on loopback ports 19099 and 19000. Run `node scripts/check-shared.mjs --disposable-emulators`. This replaces the demo namespace rules and creates synthetic users and maps. Expected denied writes exercise access, stale revisions and Trash. The test uses the actual bundled client in separate Node processes and deliberately disconnects one session. No production login or OpenAI request is involved.
 
 ## Next verification and release
 

@@ -1,11 +1,26 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { suggestedName, nameForm, nameInUse, projectList, confirmTrash } from '../studio/catalog.mjs'
-import { listingPatch } from '../studio/projects.mjs'
+import { listingPatch, syncStatus } from '../studio/projects.mjs'
 import { bindBackdrop } from '../studio/ui.mjs'
 
 const item = { id: 'floor-1', name: 'Main floor', revision: 6, aps: 12, walls: 17, updated: 1 }
 const bin = { ...item, id: 'floor-2', name: 'Annex', trashed: true }
+
+test('only acknowledged, up-to-date team revisions show Saved', () => {
+  const state = { revision: 6, latest: item, connected: true }
+  assert.equal(syncStatus(state), 'Shared · Saved')
+  const next = { ...state, latest: { ...item, revision: 7 } }
+  assert.equal(syncStatus(next), 'New team version')
+  assert.equal(syncStatus({ ...state, latest: bin }), 'New team version')
+  assert.equal(syncStatus({ ...next, writing: true }), 'Saving to team…')
+  assert.equal(syncStatus({ ...state, pending: {} }), 'Saving to team…')
+  const offline = { ...next, connected: false, writing: true }
+  assert.equal(syncStatus(offline), 'Offline · Keep open')
+  assert.equal(syncStatus({ ...offline, failure: Error() }), 'Save failed')
+  assert.equal(syncStatus({ ...next, revision: 7 }), 'Shared · Saved')
+  assert.equal(syncStatus({ revision: 0 }), 'New shared project')
+})
 
 test('suggests a name from the file, sheet or JSON title and numbers repeat imports', () => {
   const list = [item, { ...item, id: 'a', name: 'MAIN FLOOR (2)' }, bin]

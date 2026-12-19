@@ -1,4 +1,5 @@
 import { validHeight, validChoice, readingKeys } from './heights.mjs'
+import { validSheetHeights } from './sheet-heights.mjs'
 import { validId } from './maps.mjs'
 import { materials, models, validOutline, distance } from './engine.mjs'
 import { checkDesign, notesOK } from './preferences.mjs'
@@ -52,6 +53,7 @@ export function validate(p) {
     barrier(q) &&
     (q.rackHeight === undefined || validChoice(q.rackHeight, true)) &&
     (q.readHeight === undefined || validHeight(q.readHeight, true))
+  if (p.sheetHeights !== undefined) assert(validSheetHeights(p.sheetHeights))
   if (p.heightEvidence !== undefined) {
     const h = p.heightEvidence
     assert(

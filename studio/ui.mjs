@@ -111,7 +111,7 @@ export function top(p, state) {
   <div class="crumb">${btn('projects', 'Folder', `<span><small>Projects</small>${esc(p.name)}</span>${icon('ChevronDown', 14)}`, 'ghost name', 'aria-label="Projects" aria-haspopup="dialog"')}
   <button data-act="maps" class="ghost name mapName" aria-label="Maps in this project" title="Switch floors or buildings"><span><small>Maps · ${state.mapCount || 1}</small>${esc(mapName(p))}</span>${icon('ChevronDown', 14)}</button>
   ${p.demo ? '<span class="badge">Sample</span>' : ''}</div>
-  <div class="actions"><button data-act="saveStatus" id="saved" class="link ${/Offline|failed|New team/.test(state.saved) ? 'error' : state.saved?.startsWith('Saving') ? 'saving' : ''}">${icon(/Offline|failed|New team/.test(state.saved) ? 'TriangleAlert' : 'CheckCheck', 16)}${esc(state.saved)}</button>
+  <div class="actions"><button data-act="saveStatus" id="saved" aria-live="polite" title="${esc(state.saved)}" class="link ${/Offline|failed|New team/.test(state.saved) ? 'error' : state.saved?.startsWith('Saving') ? 'saving' : ''}">${icon(/Offline|failed|New team/.test(state.saved) ? 'TriangleAlert' : state.saved?.startsWith('Saving') ? 'RotateCcw' : 'CheckCheck', 16)}${esc(state.saved)}</button>
   ${btn('help', 'CircleHelp', '<span>Quick guide</span>', 'guideBtn', 'aria-label="Quick guide" title="How to plan a floor"')}
   ${teamMode ? btn('team', 'Network', '<span>Team</span>', 'outline', 'aria-label="Team"') : ''}
   ${btn('design', 'Sparkles', '<span>Design &amp; AI</span>', 'designLink', 'aria-label="Design &amp; AI" title="Design preferences and OpenAI"')}
@@ -664,7 +664,7 @@ function drawingPanel(p, s) {
           row('Drawing', sizeText(p)) +
           row('Source', esc(p.source)) +
           btn('tool:scale', 'Ruler', 'Set scale', 'wide') +
-          (p.image ? row('AI', esc(aiStatus(p))) : ''),
+          (p.image ? row('AI', esc(aiStatus(p))) + btn('sheetHeights', 'ScanSearch', 'Read heights from PDF', 'wide') : ''),
       ) +
         reviewNotes(p) +
         sect(

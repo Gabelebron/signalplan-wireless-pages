@@ -1,6 +1,7 @@
 import { bounds, rectPoints, inside } from './engine.mjs'
 import { monochromeFloor } from './footprint.mjs'
 import { rackStyle } from './preferences.mjs'
+import { readSheetHeights } from './sheet-heights.mjs'
 import { drawingMask, pdfLabels, readDimensions, scaleEvidence, parseLength } from './dimensions.mjs'
 
 // Separate captioned floor plans from rack elevations, sections and the title block.
@@ -43,10 +44,12 @@ export function planPanel(raster, items, viewport) {
 }
 
 export function analyzeSheet(canvas, items, viewport) {
+  const heightLabels = new Set()
+  const sheetHeights = readSheetHeights(items, 'PDF', heightLabels)
   const image = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
   const raster = drawingMask(image),
     frame = planPanel(raster, items, viewport)
-  const labels = pdfLabels(items, viewport).filter(
+  const labels = pdfLabels(items.filter((item) => !heightLabels.has(item)), viewport).filter(
     (t) => !frame || (t.x > frame.x && t.x < frame.x + frame.w && t.y > frame.y && t.y < frame.y + frame.h),
   )
   let references = readDimensions(raster, labels, 'PDF').filter(
@@ -78,7 +81,7 @@ export function analyzeSheet(canvas, items, viewport) {
     canvas = crop
   }
   const marks = labels.map((t) => ({ ...t, x: t.x - (frame?.x || 0), y: t.y - (frame?.y || 0) }))
-  return { canvas, frame, references, marks, labels: [...new Set(labels.map((t) => t.label))].slice(0, 30) }
+  return { canvas, frame, references, marks, sheetHeights, labels: [...new Set(labels.map((t) => t.label))].slice(0, 30) }
 }
 
 // Colored CAD rails are often broken at every upright. Connect short interruptions,
@@ -335,6 +338,7 @@ export function sheetFeatures(canvas, suggestions, refs, marks = []) {
 }
 
 export function applyDrawingEvidence(p, sheet) {
+  if (sheet.sheetHeights) p.sheetHeights = sheet.sheetHeights
   p.references = sheet.references
   p.dimensionLabels = sheet.labels.filter((label) => parseLength(label))
   p.planPanel = !!sheet.frame
