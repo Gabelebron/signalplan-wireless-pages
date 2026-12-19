@@ -3,7 +3,7 @@ import { fromFeet, inFeet } from './units.mjs'
 import { balanceSpacing } from './balance.mjs?v=28'
 import { compareCounts } from './counts.mjs?v=32'
 import { scaleEvidence } from './dimensions.mjs?v=29'
-import { radio, equipment, editEquipment, optimize, cable, checkAll, survey } from './engine.mjs?v=28'
+import { radio, grid, equipment, editEquipment, optimize, cable, checkAll, survey } from './engine.mjs?v=28'
 
 export function featureSelection(p) {
   const a = p.suggestions
@@ -63,6 +63,23 @@ export function prepareLayout(p, selection, goal) {
   return plan
 }
 
+// Count first signals without building a heat map or evaluating faraway
+// radios. Used for both height trials and the finer hardware recheck.
+function primaryHits(plan, cells) {
+  const rf = radio(plan)
+  let count = 0
+  for (const q of cells) {
+    for (const a of plan.aps) {
+      if ((a.x - q.x) ** 2 + (a.y - q.y) ** 2 > rf.radius2) continue
+      if (rf.predict(a, q) >= plan.cfg.target) {
+        count++
+        break
+      }
+    }
+  }
+  return count
+}
+
 // Compare the same AP locations on the same sampling grid. Only change one
 // area's mounting height per trial. No AI, replanning or shared writes here.
 export function heightTrials(plan, stats, wires) {
@@ -76,22 +93,7 @@ export function heightTrials(plan, stats, wires) {
     results[area] = levels.map((feet) => {
       const same = feet === inFeet(profile[area].height)
       const f = { ...plan, cfg: { ...plan.cfg, heights: { ...plan.cfg.heights, [area]: fromFeet(feet) } } }
-      // A comparison needs one qualifying AP per cell, not a new heat map.
-      // Reuse the exact survey grid and stop after the first qualifying signal.
-      let primary = stats.primary
-      if (!same) {
-        const rf = radio(f)
-        primary = 0
-        for (const q of stats.cells) {
-          for (const a of f.aps) {
-            if ((a.x - q.x) ** 2 + (a.y - q.y) ** 2 > rf.radius2) continue
-            if (rf.predict(a, q) >= f.cfg.target) {
-              primary++
-              break
-            }
-          }
-        }
-      }
+      const primary = same ? stats.primary : primaryHits(f, stats.cells)
       const runs = same ? wires : f.aps.map((a) => cable(f, a))
       return { feet, primary, n: stats.n, over: runs.filter((w) => w?.status === 'over').length }
     })
@@ -112,6 +114,7 @@ export function editProposal(proposal, index, field, value) {
   if (!mount) return proposal
   const updated = { ...choices }
   const seen = new Map()
+  const fine = grid(floor, 180).cells
   for (const [key, layout] of Object.entries(choices)) {
     if (seen.has(layout)) {
       updated[key] = seen.get(layout)
@@ -125,8 +128,8 @@ export function editProposal(proposal, index, field, value) {
     const edited = evaluate(floor, aps)
     // The budget comparison is invalid after a hardware override. Recheck
     // these exact mounts on the finer grid without running the optimizer.
-    const fine = survey({ ...floor, aps }, 180)
-    if (fine) edited.fine = { checked: fine.primary, samples: fine.n }
+    edited.fine = { checked: primaryHits({ ...floor, aps }, fine), samples: fine.length }
+    edited.hardwareEdited = true
     updated[key] = edited
     seen.set(layout, updated[key])
   }
@@ -147,6 +150,12 @@ export function calculateLayout(plan) {
   const full = evaluate(floor, standard, standard === floor.aps ? originalStats : undefined)
   const sameLayout = balanced === standard
   const choices = { standard: full, balanced: sameLayout ? full : evaluate(floor, balanced) }
+  // A mount may exist in only one proposal. Each proposal keeps its own
+  // fine-grid result when an edit invalidates the AP budget comparison.
+  for (const choice of new Set(Object.values(choices))) {
+    const { checked, samples } = counts.find(row => row.count === choice.aps.length)
+    choice.fine = { checked, samples }
+  }
   return selectDensity(
     { floor, choices, counts, minSecondary, sameLayout, unwired: proposed.unwired },
     plan.layoutDensity ?? 'balanced',

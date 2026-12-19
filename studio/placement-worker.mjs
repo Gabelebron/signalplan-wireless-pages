@@ -1,4 +1,4 @@
-import { calculateLayout } from './planning.mjs?v=33'
+import { calculateLayout } from './planning.mjs?v=34'
 
 self.onmessage = ({ data }) => {
   try {

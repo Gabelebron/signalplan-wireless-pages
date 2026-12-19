@@ -59,6 +59,8 @@ function countComparison({ counts, choices, floor, minSecondary }, original) {
     if (!current?.fine) return ''
     const below = current.fine.checked < Math.ceil(0.97 * current.fine.samples) ||
       current.stats.primary < Math.ceil(0.97 * current.stats.n)
+    if (!current.hardwareEdited) return note('The edited AP location is absent from this layout. Its hardware is unchanged.' +
+      (below ? ' Coverage is below 97%.' : ''), below ? 'warn' : '')
     return note(below ? 'This edit leaves coverage below 97%. Review the gaps before applying.'
       : 'Coverage updated for the selected hardware. AP positions are unchanged.', below ? 'warn' : '')
   }

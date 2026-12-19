@@ -76,6 +76,17 @@ test('an open office can save more than 20% when overlap and primary coverage pe
   const changed = editProposal(r, 0, 'model', 'AP-634')
   assert.ok(!changed.counts)
   assert.doesNotMatch(layoutReview(p, { ...changed, view: 'coverage', extraRooms: [] }), /Compare AP counts/)
+  const full = selectDensity(r, 'standard')
+  const unique = full.floor.aps.findIndex(a => !r.floor.aps.some(b => a.x === b.x && a.y === b.y))
+  assert.ok(unique >= 0)
+  const hazloc = editProposal(full, unique, 'model', 'AP-565EX')
+  const unaffected = selectDensity(hazloc, 'balanced')
+  assert.deepEqual(unaffected.floor.aps, r.floor.aps)
+  assert.equal(unaffected.fine.checked, survey(r.floor, 180).primary)
+  assert.equal(hazloc.fine.checked, survey(hazloc.floor, 180).primary)
+  const comparison = layoutReview(p, { ...unaffected, view: 'coverage', extraRooms: [] })
+  assert.equal(comparison.match(/fine grid/g).length, 2)
+  assert.match(comparison, /absent from this layout/)
 })
 
 function warehouse() {
