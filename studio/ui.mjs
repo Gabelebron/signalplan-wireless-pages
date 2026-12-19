@@ -1,4 +1,4 @@
-import { heightSummary, rackField } from './height-ui.mjs'
+import { heightSummary, rackField, canEnterUpright } from './height-ui.mjs'
 import { mapName } from './maps.mjs'
 import { icons } from './icons.mjs'
 import { teamMode } from './team.mjs'
@@ -664,8 +664,11 @@ function drawingPanel(p, s) {
           row('Drawing', sizeText(p)) +
           row('Source', esc(p.source)) +
           btn('tool:scale', 'Ruler', 'Set scale', 'wide') +
-          (p.image ? row('AI', esc(aiStatus(p))) + btn('sheetHeights', 'ScanSearch', 'Read heights from PDF', 'wide') : ''),
+          (p.image ? row('AI', esc(aiStatus(p))) : ''),
       ) +
+        (p.image ? sect('Drawing heights',
+          btn('sheetHeights', 'ScanSearch', 'Read heights from PDF', 'wide') +
+          (canEnterUpright(p) ? btn('enterUpright', 'Ruler', p.sheetHeights ? 'Edit upright height' : 'Enter upright height', 'wide') : '')) : '') +
         reviewNotes(p) +
         sect(
           'Plan features',

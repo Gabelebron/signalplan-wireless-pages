@@ -63,12 +63,12 @@ export function heightNote(p) {
     if (m.ceiling) evidence.push(names[k] + ' ceiling ' + feet(m.ceiling))
   }
   const printed = printedHeight(p, 'rack')
-  if (printed) evidence.push('Racks ' + feet(printed))
+  if (printed && p.sheetHeights?.source !== 'Entered') evidence.push('Racks ' + feet(printed))
   const found = p.racks.filter((r) => r.readHeight).length
   if (found) evidence.push(found + ' marked rack ' + (found === 1 ? 'height' : 'heights'))
   return evidence.length
     ? 'Read from plan · ' + evidence.join(' · ')
-    : p.sheetHeights ? 'Review the full sheet readings below.' : p.analyzedAt
+    : p.sheetHeights ? 'Review the drawing heights below.' : p.analyzedAt
       ? 'No clear height labels found. Pick heights or use “I don’t know”.'
       : 'AI will look for printed heights when you analyze this map.'
 }
@@ -164,7 +164,7 @@ export function rackField(p, r) {
   const top = rackTop(p, r)
   const group = p.sheetHeights?.groups.rack
   const fromSheet = group && !r.readHeight && !r.rackHeight && !Number.isFinite(p.cfg.heights?.rack) &&
-    top && printedHeight(p, 'rack') === top && p.sheetHeights.source === 'PDF' && !p.sheetHeights.multi
+    top && printedHeight(p, 'rack') === top && p.sheetHeights.source !== 'OCR' && !p.sheetHeights.multi
   const value = Number.isFinite(r.rackHeight) ? inFeet(r.rackHeight) : ''
   const hint =
     r.rackHeight === 'unknown'
@@ -172,11 +172,30 @@ export function rackField(p, r) {
       : r.readHeight
         ? 'Plan · ' + feet(r.readHeight)
         : top
-          ? (fromSheet ? 'PDF · ' : 'Default · ') + feet(top)
+          ? (fromSheet ? p.sheetHeights.source + ' · ' : 'Default · ') + feet(top)
           : 'Unknown'
   return `<label class="field">Rack height above floor<span><input type="number" id="rowHeight" min="1" max="130" step="any" value="${value}" placeholder="${hint}"><small>ft</small></span></label>
     ${r.readHeight || rackTop(p, {}) || r.rackHeight === 'unknown' ? `<label class="tick"><input type="checkbox" id="rowHeightUnknown" ${r.rackHeight === 'unknown' ? 'checked' : ''}>Height unknown for this row</label>` : ''}
     <small class="apEvidence">${value !== '' ? 'Clear to use the plan or rack default.' : top ? 'Using ' + feet(top) + '. Enter a value to override.' : 'Unknown height uses the full loss per crossing.'}</small>
     ${group ? '<div class="apEvidence">' + sheetNotes(p) + (group.upright ? 'Check the top of stored loads.' : '') + '</div>' : ''}
     ${p.image && !top ? '<button class="link" data-act="sheetHeights">Read heights from PDF</button>' : ''}`
+}
+
+export function canEnterUpright(p) {
+  return (!p.sheetHeights || p.sheetHeights.source === 'Entered') &&
+    !p.heightEvidence?.rack && (!p.cfg.heights || p.cfg.heights.rack === 'auto')
+}
+
+export function uprightForm(p) {
+  const reading = p.sheetHeights?.groups.rack
+  const profile = mountProfile(p)
+  const count = p.racks.filter((row) => !row.readHeight && !row.rackHeight).length
+  return `<div class="heightEditor">
+    <label class="field">Upright height (ft)<input id="uprightFeet" type="number" min="1" max="130" step="any" required value="${reading ? inFeet(reading.values[0]) : ''}"></label>
+    <label class="field">Matching labels on drawing<input id="uprightCount" type="number" min="1" max="999" step="1" required value="${reading?.count ?? 1}"></label>
+    <p>Use only if the same height applies across this floor. This supplies a default for ${count} of ${p.racks.length} current rows. Individual readings and overrides stay in place.</p>
+    <p class="heightWarn">Uprights measure the steel frame. Pallets may extend higher.</p>
+    <p>${p.cfg.heights ? 'Automatic mount and cable estimates may change.' : 'Keeps the saved ' + ft(profile.warehouse.height) + ' AP height and cable allowance.'} AP positions and routes stay in place.</p>
+  </div>
+  <div class="split"><button data-act="close">Cancel</button><button class="primary" data-act="saveUpright">Save upright height</button></div>`
 }

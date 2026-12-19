@@ -97,8 +97,20 @@ export function readSheetHeights(items, source = 'PDF', exclude = new Set()) {
   return { source, multi, groups }
 }
 
+// Record a user's verified dimension without a file or a conversion to
+// per-area mounting settings. The count describes matching drawing labels.
+export function enteredUpright(m, count = 1) {
+  if (!validHeight(m, true) || !Number.isInteger(count) || count < 1 || count > 999)
+    throw Error('Check the upright height and number of matching labels.')
+  return { source: 'Entered', multi: false, groups: {
+    rack: { values: [m], count, typical: true, upright: true },
+  } }
+}
+
 export function validSheetHeights(s) {
-  return !!s && ['PDF', 'OCR'].includes(s.source) && typeof s.multi === 'boolean' &&
+  if (s?.source === 'Entered' && (s.multi || Object.keys(s.groups || {}).length !== 1 ||
+      !s.groups?.rack?.upright || !s.groups.rack.typical || s.groups.rack.values?.length !== 1)) return false
+  return !!s && ['PDF', 'OCR', 'Entered'].includes(s.source) && typeof s.multi === 'boolean' &&
     !!s.groups && typeof s.groups === 'object' && !Array.isArray(s.groups) &&
     Object.keys(s.groups).length > 0 && Object.entries(s.groups).every(([key, g]) =>
       [...readingKeys, 'load', 'beam'].includes(key) && g && Array.isArray(g.values) && g.values.length >= 1 &&

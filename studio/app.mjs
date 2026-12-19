@@ -39,8 +39,8 @@ import {
 import { inFeet, fromFeet } from './units.mjs'
 import { scaleEvidence, parseLength, mergeReferences } from './dimensions.mjs'
 import { omitDimensionLines, recheckDrawing } from './sheet.mjs'
-import { heightForm, readHeights, refreshHeights, sheetNotes } from './height-ui.mjs'
-import { readSheetHeights, withSheetReadings } from './sheet-heights.mjs'
+import { heightForm, readHeights, refreshHeights, sheetNotes, canEnterUpright, uprightForm } from './height-ui.mjs'
+import { readSheetHeights, withSheetReadings, enteredUpright } from './sheet-heights.mjs'
 import { heightSettings, mountProfile } from './heights.mjs'
 import {
   applyHeightReadings,
@@ -1464,6 +1464,20 @@ async function action(cmd) {
     case 'sheetHeights':
       if (p && !modal.open) $('heightPdf').click()
       return
+    case 'enterUpright':
+      if (p && !modal.open && canEnterUpright(p)) {
+        dialog('Rack uprights · ' + esc(mapTitle(p)), uprightForm(p))
+        $('uprightFeet').focus()
+      }
+      return
+    case 'saveUpright': {
+      if (!p || !account || !modal.open || !canEnterUpright(p) ||
+          !$('uprightFeet')?.reportValidity() || !$('uprightCount')?.reportValidity()) return
+      const reading = enteredUpright(fromFeet($('uprightFeet').valueAsNumber), $('uprightCount').valueAsNumber)
+      modal.close()
+      change(() => { p.sheetHeights = reading })
+      return notify('Upright height entered. Check clearance in Coverage.')
+    }
     case 'heightPage': {
       const job = heightImport
       if ($('heightPage')?.reportValidity())

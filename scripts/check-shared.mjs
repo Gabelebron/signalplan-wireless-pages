@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { fork } from 'node:child_process'
 import { signalRules } from './rules.mjs'
 import { sample } from '../studio/sample.mjs'
-import { readSheetHeights } from '../studio/sheet-heights.mjs'
+import { readSheetHeights, enteredUpright } from '../studio/sheet-heights.mjs'
 import { heightSettings } from '../studio/heights.mjs'
 import { calculateLayout } from '../studio/planning.mjs'
 
@@ -157,6 +157,7 @@ async function check() {
   console.log('PASS stale edits, concurrent writers, independent maps, Trash, restore and project rename')
   const { plan: old, revision } = await fresh('sharedRead', plan.key)
   const changed = structuredClone(old)
+  changed.sheetHeights = enteredUpright(7.3152, 3)
   changed.aps[0].x += 2
   assert.equal(await fresh('queueOffline', changed, revision), true)
   assert.deepEqual(await b('sharedRead', plan.key), { plan: old, revision })

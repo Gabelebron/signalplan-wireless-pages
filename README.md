@@ -52,6 +52,8 @@ Open **Design & AI** for the facility type, primary devices, AP model, warehouse
 
 Matching repeated rack labels or a typical rack height can fill missing rows. Mixed values, a single unconfirmed rack type, OCR readings and sheets with multiple detected plan captions need review. Check **Design & AI** or enter the applicable height on a row. An explicit **Height unknown** keeps the full crossing loss.
 
+For an existing image with no rack height evidence or default, choose **Drawing → Enter upright height** to record a verified common frame height in feet and the number of matching labels. This keeps the PDF on your device and marks the value **Entered**. A legacy map retains its saved AP height and cable allowance. Choose **Edit upright height** to correct it.
+
 Choose **Analyze with AI** to look for explicit mounting heights, ceiling or clear heights, and rack tops for the current map. The importer keeps these readings separate from plan distances. Use **Edit heights** in the preview or **Design & AI** to change warehouse and office AP heights independently, in feet above the floor. Existing projects keep their previous settings until you edit them or run a new analysis. Height changes in the preview take effect on the shared floor when you apply the layout.
 
 - **Auto** prefers the AP height printed for that area. In the warehouse it can estimate 3 ft above the tallest known rack, capped at a printed ceiling. Otherwise a printed ceiling is an estimate. With no evidence, the starting heights are 30 ft for warehouse APs and 10 ft for offices. Confirm these on site.

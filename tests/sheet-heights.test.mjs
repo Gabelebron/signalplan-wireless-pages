@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readSheetHeights, validSheetHeights, withSheetReadings } from '../studio/sheet-heights.mjs'
+import { readSheetHeights, validSheetHeights, withSheetReadings, enteredUpright } from '../studio/sheet-heights.mjs'
 import { analyzeSheet, applyDrawingEvidence } from '../studio/sheet.mjs'
 import { printedHeight, rackTop, mountProfile } from '../studio/heights.mjs'
 import { fromFeet as f, inFeet } from '../studio/units.mjs'
-import { heightSummary, heightForm, rackField, sheetNotes } from '../studio/height-ui.mjs'
+import { heightSummary, heightForm, rackField, sheetNotes, uprightForm, canEnterUpright } from '../studio/height-ui.mjs'
 import { sample } from '../studio/sample.mjs'
 import { validate } from '../studio/schema.mjs'
 import { applyHeightReadings, observations } from '../studio/analysis.mjs'
@@ -14,6 +14,26 @@ import { report } from '../studio/storage.mjs'
 const text = (...lines) => lines.map((str) => ({ str }))
 const group = (...lines) => readSheetHeights(text(...lines))
 const upright = "24' UPRIGHT HEIGHT"
+
+test('a verified upright can be entered without a file, altering AP settings or replacing a row override', () => {
+  const p = sample()
+  p.cfg.height = 6
+  p.racks[0].rackHeight = f(20)
+  p.racks[1].rackHeight = 'unknown'
+  assert.ok(canEnterUpright(p))
+  assert.match(uprightForm(p), /Keeps the saved 19.7 ft/)
+  const next = validate({ ...p, sheetHeights: enteredUpright(f(24), 3) })
+  assert.deepEqual(next.aps.map((ap) => cable(next, ap)), p.aps.map((ap) => cable(p, ap)))
+  assert.equal(inFeet(rackTop(next, next.racks[0])), 20)
+  assert.equal(rackTop(next, next.racks[1]), null)
+  assert.equal(inFeet(rackTop(next, next.racks[2])), 24)
+  assert.match(heightSummary(next), /Entered · Rack upright 24 ft · 3 labels/)
+  assert.match(rackField(next, next.racks[2]), /Entered · 24 ft/)
+  assert.match(uprightForm(next), /10 of 12 current rows/)
+  assert.equal(canEnterUpright({ ...p, sheetHeights: group(upright, upright) }), false)
+  assert.equal(canEnterUpright({ ...p, heightEvidence: { rack: f(26) } }), false)
+  for (const args of [[f(131)], [0], [NaN], [f(12), 1.5], [f(12), 0]]) assert.throws(() => enteredUpright(...args))
+})
 
 test('an elevation beyond the divider contributes height evidence without changing the cropped floor', () => {
   const width = 500, height = 340
