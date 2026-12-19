@@ -4,7 +4,7 @@ import { sharedRead } from './projects.mjs'
 import { esc, btn, note } from './ui.mjs'
 import { takeoff } from './takeoff.mjs'
 import { openPdf } from './imports.mjs'
-import { editions, verifyGuide, guidePath, encodeGuide, readGuide, summarize } from './vendor-guide.mjs'
+import { editions, verifyGuide, guidePath, encodeGuide, readGuide, summarize, handoffPages } from './vendor-guide.mjs'
 
 export function installGuides({ modal, dialog, current }) {
   if (!admin) return
@@ -61,6 +61,23 @@ export function reviewMaps(plan, revision, records) {
     ...list.filter(r => r.id !== plan.key).map(r => ({ ...r, name: mapName(r) }))]
 }
 
+// Stage a user-selected save. A stale selection must never replace the destination.
+export async function writeHandoff(handle, file, check) {
+  check()
+  const stream = await handle.createWritable()
+  try {
+    await stream.write(file)
+    check()
+    await stream.close()
+  } catch (e) {
+    await stream.abort().catch(() => {})
+    throw e
+  }
+  const copy = await handle.getFile()
+  if (copy.size !== file.size) throw Error('Incomplete save')
+  return copy.name
+}
+
 export async function reviewHandoff({ modal, dialog, current }, base, revision, state) {
   const choices = reviewMaps(base, revision, state().maps)
   const owner = account
@@ -74,7 +91,9 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
     '</div><div id="jobInfo" role="status"></div><div class="handoffActions">' +
     btn('export','ArrowLeft','Export options','ghost') +
     '<button id="openJob" disabled>Open PDF</button>' +
-    '<button class="primary" id="getJob" disabled>Download PDF</button></div>' +
+    '<button class="primary" id="getJob" disabled>Save full PDF</button></div>' +
+    '<div id="jobSaved" role="status"></div>' +
+    '<div id="jobSections" class="handoffSections" hidden></div>' +
     '<div id="guideView" hidden><div class="handoffNav"><button id="priorPage">Previous</button>' +
     '<select aria-label="Preview page" id="whichPage"></select><button id="nextPage">Next</button></div>' +
     '<canvas aria-label="Cabling handoff preview"></canvas></div></section>')
@@ -85,6 +104,7 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
   const active = () => current() && owner === account && root.isConnected
   const boxes = [...root.querySelectorAll('input')]
   const open = find('#openJob')
+  const saved = find('#jobSaved'), sections = find('#jobSections')
   let generation = 0, pdf, report, task, paint = 0, chosen = []
   const release = () => {
     paint++
@@ -93,6 +113,9 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
     pdf?.destroy?.().catch(() => {})
     pdf = report = null
     open.disabled = save.disabled = true
+    save.textContent = 'Save full PDF'
+    saved.textContent = ''
+    sections.hidden = true
   }
   const cleanup = () => {
     if (active()) return
@@ -138,17 +161,44 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
   select.onchange = () => display(+select.value)
   back.onclick = () => display(+select.value - 1)
   next.onclick = () => display(+select.value + 1)
-  function deliver(inTab) {
+  async function deliver(inTab) {
     if (!active() || !report) return
+    const file = report
     try {
       checkRevision()
+      if (!inTab && typeof window.showSaveFilePicker === 'function') {
+        save.disabled = true
+        try {
+          const handle = await window.showSaveFilePicker({
+            suggestedName: file.name,
+            types: [{ description: 'Complete cabling handoff', accept: { 'application/pdf': ['.pdf'] } }],
+          })
+          if (!active() || report !== file) return
+          const name = await writeHandoff(handle, file, () => {
+            if (!active() || report !== file) throw Error('Selection changed')
+            checkRevision()
+          })
+          if (active() && report === file) saved.textContent = 'Saved ' + name + ' · ' + pdf.numPages + ' pages.'
+          return
+        } catch (e) {
+          if (!active() || report !== file || e.name === 'AbortError') return
+          checkRevision()
+          if (e.name !== 'SecurityError' && e.name !== 'NotAllowedError') {
+            saved.textContent = 'Could not confirm the save. Use Open PDF to review and save the full document.'
+            return
+          }
+        } finally { if (active() && report === file) save.disabled = false }
+      }
       const link = document.createElement('a')
       const url = URL.createObjectURL(report)
       link.href = url
       if (inTab) {
         link.target = '_blank'
         link.rel = 'noopener noreferrer'
-      } else link.download = report.name
+      } else {
+        link.download = report.name
+        saved.textContent = 'Download requested. If it does not finish, choose Open PDF to save from the viewer.'
+      }
       root.append(link)
       try { link.click() } finally {
         link.remove()
@@ -200,6 +250,8 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
         unchecked && unchecked + ' cable lengths pending.',
         over && over + ' over the cable limit.',
         crossings && crossings + ' routes cross a wall or rack.',
+        floors.some(d => d.rows.some(r => r.outside)) && 'Check paths outside the marked coverage boundary.',
+        unchecked && 'Only scaled runs with an equipment room appear on the route sheets.',
       ].filter(Boolean)
       info.innerHTML = '<div class="handoffFacts"><b>' + count + (count === 1 ? ' AP' : ' APs') +
         '</b><span>' + mdfs + (mdfs === 1 ? ' MDF' : ' MDFs') + (idfs ? ' · ' + idfs + (idfs === 1 ? ' IDF' : ' IDFs') : '') + '</span><span>' +
@@ -218,25 +270,36 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
       if (!live()) return
       checkRevision()
       const title = chosen.length === 1 ? chosen[0].title : base.name
-      report = new File([file], handoffName(title), { type: 'application/pdf' })
-      open.disabled = save.disabled = false
-      find('#jobProgress').textContent = 'Avantor vendor standards · Numbered plans · Installation records'
-      const result = await openPdf(report)
+      const pages = handoffPages(floors)
+      const ready = new File([file], handoffName(title,pages.length), { type: 'application/pdf' })
+      const result = await openPdf(ready)
       if (!live()) { await result.destroy?.(); return }
-      pdf = result
-      const fields = []
-      for (const d of floors) {
-        fields.push(d.title + ' · Plan')
-        for (let j = 0; j < d.rows.length; j += 20) fields.push(d.title + ' · AP record ' + (j / 20 + 1))
+      if (result.numPages !== pages.length) {
+        await result.destroy?.()
+        throw Error('The handoff is missing pages. Check the standards and try again.')
       }
-      select.innerHTML = Array.from({ length: pdf.numPages }, (_, i) => {
+      pdf = result
+      checkRevision()
+      report = ready
+      find('#jobProgress').textContent = 'Avantor Standards Guide for Cabling Vendors included · ' + pdf.numPages + ' pages total'
+      save.textContent = 'Save full PDF · ' + pdf.numPages + ' pages'
+      open.disabled = save.disabled = false
+      select.innerHTML = pages.map(({ name }, i) => {
         const n = i + 1
-        const text = n === entry.mapPage ? 'Job overview' : n === entry.pages ? 'Document history' :
-          n <= entry.pages ? 'Vendor standards' : fields[i - entry.pages]
-        return '<option value="' + n + '">' + n + ' / ' + pdf.numPages + ' · ' + esc(text) + '</option>'
+        return '<option value="' + n + '">' + n + ' / ' + pdf.numPages + ' · ' + esc(name) + '</option>'
       }).join('')
+      sections.replaceChildren()
+      for (const [kind, title] of [['guide','Standards'],['overview','Job overview'],['plan','AP map'],['routes','Suggested routes'],['record','Records']]) {
+        const index = pages.findIndex(p => p.kind === kind)
+        if (index < 0) continue
+        const b = document.createElement('button')
+        b.textContent = title + ' · ' + (index + 1)
+        b.onclick = () => display(index + 1)
+        sections.append(b)
+      }
+      sections.hidden = false
       view.hidden = false
-      await display(entry.pages + 1)
+      await display(1)
     } catch (e) {
       if (live()) info.innerHTML = note(report ? 'Preview unavailable. Open or download the PDF to review it.' : esc(e.message || 'Could not build the handoff.'), 'warn')
     }
@@ -245,7 +308,8 @@ export async function reviewHandoff({ modal, dialog, current }, base, revision, 
   await refresh()
 }
 
-export function handoffName(title) {
+export function handoffName(title, count) {
   const safe = String(title || '').normalize('NFC').replace(/[^\p{L}\p{M}\p{N} _()-]+/gu, ' ').replace(/\s+/g, ' ').trim()
-  return (Array.from(safe).slice(0, 70).join('').trim() || 'SignalPlan') + ' - Cabling handoff.pdf'
+  return (Array.from(safe).slice(0, 60).join('').trim() || 'SignalPlan') +
+    ' - Avantor cabling standards and maps' + (count ? ' - ' + count + ' pages' : '') + '.pdf'
 }

@@ -37,6 +37,7 @@ test('applied equipment, manual routes, crossings and exact engine status surviv
     assert.equal(q.total, inFeet(c.total, 1))
     assert.equal(q.status, c.status)
     assert.equal(q.crossing, c.crossing)
+    assert.deepEqual(q.points,c.points.map(({x,y})=>({x,y})))
     assert.equal(q.model, equipment(p, ap).model)
   }
   const [sheet] = workbook(data)
@@ -49,6 +50,7 @@ test('no fabricated distance or success without scale or a closet, empty layouts
     const p = Object.assign(sample(), change)
     const d = takeoff(p)
     assert.ok(d.rows.every(q => q.link === null && q.total === null && q.status === 'unchecked'))
+    assert.ok(d.rows.every(q => q.points.length === 0))
     assert.match(cell(workbook(d)[1], 'E5'), /Pending/)
   }
   assert.throws(() => takeoff({ aps: [] }), /Place APs/)

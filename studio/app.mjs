@@ -1828,9 +1828,9 @@ async function action(cmd) {
     case 'export':
       return dialog(
         'Export',
-        menu('cablerPdf', 'Cable', 'Cabling handoff · PDF', 'Review the job, numbered maps and Avantor vendor standards') +
+        menu('cablerPdf', 'Cable', 'Cabling handoff · PDF', 'Avantor cabling standards, AP maps, suggested routes and installation records') +
           menu('materialsXlsx', 'Sheet', 'AP materials · Excel', 'Printable parts, licenses, antennas, mounts and AP list') +
-          menu('print', 'Printer', 'Print or save PDF', 'Coverage map, routes and AP schedule') +
+          menu('print', 'Printer', 'Print coverage report', 'Internal RF review only. For vendor standards, choose Cabling handoff.') +
           note('Files include floor plan details. Share only with the intended team.'),
       )
     case 'vendorGuides':

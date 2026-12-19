@@ -1,8 +1,8 @@
-import { PDFDocument, StandardFonts, rgb } from './vendor/pdf-lib.mjs'
+import { PDFDocument, StandardFonts, rgb, pushGraphicsState, popGraphicsState, rectangle, clip, endPath } from './vendor/pdf-lib.mjs'
 import { models, countModel } from './takeoff.mjs'
 import { drawing } from './sample.mjs'
 import { hazlocColor } from './markers.mjs'
-import { editions, summarize, verifyGuide } from './vendor-guide.mjs'
+import { editions, summarize, verifyGuide, routesFor, handoffPages, recordRows } from './vendor-guide.mjs'
 
 const color = hex => rgb(...hex.match(/[\da-f]{2}/gi).map(v => parseInt(v, 16) / 255))
 const ink = color('#052e53'), teal = color('#006f76'), muted = color('#415e74')
@@ -115,6 +115,18 @@ export async function cablerPdf(d, logoBytes, fieldSheet = false) {
     } else page.drawCircle({ ...style, size: r })
   }
 
+  // One embedded drawing per floor, shared by its plan and route pages.
+  function drawMap(x0, y0, scale) {
+    page.drawImage(map, { x: x0, y: y0 - d.h * scale, width: d.w * scale, height: d.h * scale })
+    if (!d.demo) return
+    for (const rack of d.racks) {
+      rect(x0 + rack.x * scale, y0 - (rack.y + rack.h) * scale,
+        rack.w * scale, rack.h * scale, color('#d8e6eb'), muted)
+    }
+    for (const { a, b } of d.walls) {
+      line(x0 + a.x * scale, y0 - a.y * scale, x0 + b.x * scale, y0 - b.y * scale, muted, 3)
+    }
+  }
   await start('Cabling  /  Access point locations', 1, d.h > d.w * 1.1)
   text(d.rows.length + (d.rows.length === 1 ? ' AP' : ' APs'), margin, H - 98, 17, ink, true)
   let next = 140
@@ -130,17 +142,7 @@ export async function cablerPdf(d, logoBytes, fieldSheet = false) {
   const r = d.rows.length > 120 ? 8 : d.rows.length > 65 ? 10 : 12
   const scale = Math.min((box.right - box.left - 2 * r - 4) / d.w, (box.top - box.bottom - 2 * r - 4) / d.h)
   const x0 = (W - d.w * scale) / 2, y0 = (box.top + box.bottom + d.h * scale) / 2
-  page.drawImage(map, { x: x0, y: y0 - d.h * scale, width: d.w * scale, height: d.h * scale })
-  // The sample drawing stores its walls and racks separately from the base SVG.
-  if (d.demo) {
-    for (const rack of d.racks) {
-      rect(x0 + rack.x * scale, y0 - (rack.y + rack.h) * scale,
-        rack.w * scale, rack.h * scale, color('#d8e6eb'), muted)
-    }
-    for (const { a, b } of d.walls) {
-      line(x0 + a.x * scale, y0 - a.y * scale, x0 + b.x * scale, y0 - b.y * scale, muted, 3)
-    }
-  }
+  drawMap(x0, y0, scale)
   const tags = positionTags([...d.rows, ...d.rooms].map(q => ({
     ax: x0 + q.x * scale, ay: y0 - q.y * scale, q,
     rx: q.label ? Math.max(27, bold.widthOfTextAtSize(q.label, 10) / 2 + 5) : r, ry: q.label ? 10 : r,
@@ -166,7 +168,13 @@ export async function cablerPdf(d, logoBytes, fieldSheet = false) {
     : 'Use the pin number to find the AP and closet on the next sheet. Label both ends with the AP ID.',
     margin, 62, 11, ink, true, 'left', W - (haz ? 405 : 70))
   if (haz) text('Confirm hazardous-area requirements before work.', W - margin, 62, 11, colors['AP-565EX'], true, 'right')
-  if (fieldSheet) return doc.save()
+  if (fieldSheet) {
+    for (const sheet of routesFor(d)) {
+      await start('Suggested cable routes  /  ' + sheet.name, 1)
+      drawRoutes(page, d, sheet, { rect, text, line, drawMap })
+    }
+    return doc.save()
+  }
 
   const over = d.rows.filter(q => q.status === 'over').length
   const unchecked = d.rows.filter(q => q.status === 'unchecked').length
@@ -228,6 +236,109 @@ export async function cablerPdf(d, logoBytes, fieldSheet = false) {
     }
   }
   return doc.save()
+}
+
+// Draw the editor's exact polylines. Only the viewport and the labels move.
+function drawRoutes(page, d, sheet, { rect, text, line, drawMap }) {
+  const { runs, name } = sheet
+  const sorted = [...runs].sort((a,b) => a.id.localeCompare(b.id, 'en', { numeric: true }))
+  const left = margin, right = 885, bottom = 94, top = 675
+  const box = { left: left + 4, right: right - 4, bottom: bottom + 4, top: top - 4 }
+  const width = right - left, height = top - bottom
+  let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity
+  for (const run of runs) for (const p of run.points) {
+    xmin = Math.min(xmin,p.x)
+    xmax = Math.max(xmax,p.x)
+    ymin = Math.min(ymin,p.y)
+    ymax = Math.max(ymax,p.y)
+  }
+  // Keep context on short links and all vertices on traced runs, including detours.
+  const fit = Math.min(width / d.w, height / d.h)
+  const scale = Math.min(fit * 3.5, (width - 134) / Math.max(1, xmax-xmin), (height - 90) / Math.max(1, ymax-ymin))
+  const x0 = (left + right - scale * (xmin + xmax)) / 2
+  const y0 = (top + bottom + scale * (ymin + ymax)) / 2
+  const pos = p => ({ x: x0 + scale * p.x, y: y0 - scale * p.y })
+  const tint = r => r.status === 'over' ? red : green
+  const label = r => r.id + (r.crossing || r.outside ? '*' : '')
+  const badge = (x, y, color, caption) => {
+    line(x,y,x+24,y,color,3)
+    text(caption,x+30,y-4,11,ink,true)
+  }
+  text('From ' + name + '   /   ' + runs.length + (runs.length === 1 ? ' AP' : ' APs'),left,694,16,ink,true)
+  badge(326,698,green,'Within limits')
+  badge(464,698,red,'Over limit')
+  text('Labels show total length in feet',right,694,11,muted,true,'right')
+  page.pushOperators(pushGraphicsState(), rectangle(left,bottom,width,height), clip(), endPath())
+  drawMap(x0,y0,scale)
+  page.drawRectangle({ x:left,y:bottom,width,height,color:paper,opacity:0.32 })
+  const paths = sorted.map(run => ({ run, points:run.points.map(pos) }))
+  // A common path can serve several drops. Draw over-limit branches last.
+  paths.sort((a,b) => Number(a.run.status === 'over') - Number(b.run.status === 'over'))
+  for (const halo of [true,false]) for (const {run,points} of paths) {
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i-1], b = points[i]
+      if (a.x === b.x && a.y === b.y) continue
+      line(a.x,a.y,b.x,b.y,halo ? paper : tint(run),halo ? 5.5 : 2.6)
+    }
+  }
+  page.pushOperators(popGraphicsState())
+  page.drawRectangle({x:left, y:bottom, width, height, borderColor:rule, borderWidth:1})
+  const source = paths[0].points[0]
+  const pins = positionTags([
+    { ax:source.x,ay:source.y,rx:34,ry:13 },
+    ...paths.map(({run,points}) => {
+      const { x:ax,y:ay } = points.at(-1)
+      return {run,ax,ay,rx:36,ry:16}
+    }),
+  ],box)
+  for (const {ax,ay,x,y} of pins) if (Math.abs(x-ax)>36 || Math.abs(y-ay)>16) {
+    line(ax,ay,x,y,paper,4)
+    line(ax,ay,x,y,ink,1.4)
+    page.drawCircle({x:ax,y:ay,size:3,color:ink,borderColor:paper,borderWidth:1})
+  }
+  for (const {x,y,rx,ry,run} of pins) {
+    if (!run) {
+      rect(x-rx,y-ry,2*rx,2*ry,ink,paper)
+      text(sheet.room,x,y-4,12,paper,true,'center')
+      continue
+    }
+    rect(x-rx,y-ry,2*rx,2*ry,paper,tint(run))
+    rect(x-rx,y-1,2*rx,ry+1,tint(run))
+    text(label(run),x,y+3.5,11,paper,true,'center')
+    text(run.total.toFixed(1) + ' ft',x,y-12,11,ink,true,'center')
+  }
+  const sx = 904, sw = 288
+  text('Estimated lengths',sx,694,15,ink,true)
+  rect(sx,top-27,sw,27,ink)
+  const cols = [sx+10, sx+86, sx+168, sx+sw-10]
+  for (const [i,title] of ['AP','Path','Fixed ft','Total ft'].entries())
+    text(title,cols[i],top-18,11,paper,true,i>1?'right':'left')
+  for (const [i,run] of sorted.entries()) {
+    const y = top - 27 - (i+1)*23
+    if (i%2===0) rect(sx,y,sw,23,pale)
+    text(label(run),cols[0],y+7,11,ink,true)
+    text(run.method,cols[1],y+7,10.5,muted)
+    text(run.link.toFixed(1),cols[2],y+7,11,ink,false,'right')
+    text(run.total.toFixed(1),cols[3],y+7,11,tint(run),true,'right')
+  }
+  const y = top - 27 - sorted.length*23
+  line(sx,y,sx+sw,y)
+  text('Fixed includes vertical travel and ' + d.slack + ' ft of service loop.',sx,y-19,10.5,ink,false,'left',sw)
+  text('Total includes ' + d.cords + ' ft of patch cords per AP.',sx,y-35,10.5,ink)
+  text('Fixed limit 295.3 ft    /    Total limit ' + d.limit + ' ft',sx,y-52,10.5,muted,true)
+  text('Field checks',sx,y-80,12,teal,true)
+  const notes = [
+    '* Check wall, rack or mapped boundary crossings.',
+    'Auto follows an estimated right-angle path.',
+    'Traced follows the path drawn by the planner.',
+    'On shared paths, check each AP label for its status.',
+    'Verify tray access, clearances and actual distances.',
+  ]
+  for (const [i,note] of notes.entries()) text(note,sx,y-98-i*15,10.5,ink,false,'left',sw)
+  const over = sorted.filter(r => r.status === 'over')
+  text(over.length ? 'Over limit. Review ' + over.map(r=>r.id).join(', ') + ' before installation.'
+    : 'Suggested routes only. Confirm the path with site IT before pulling cable.',left,66,12,over.length ? red : ink,true,'left',width)
+  text('One cable per AP',sx+sw,66,11,muted,true,'right')
 }
 
 // Keep original spelling for Unicode site names when standard PDF fonts
@@ -301,8 +412,10 @@ export async function compileHandoff(floors, guide, logoBytes) {
   const totals = [caption(floors.length, 'map'), caption(summary.count, 'AP'),
     summary.mdfs && caption(summary.mdfs, 'MDF'), summary.idfs && caption(summary.idfs, 'IDF')].filter(Boolean)
   const start = edition.pages + 1
-  const detailCount = 20
-  const pageCount = edition.pages + floors.reduce((n, d) => n + 1 + Math.ceil(d.rows.length / detailCount), 0)
+  const detailCount = recordRows
+  const pages = handoffPages(floors)
+  const pageCount = pages.length
+  const withRoutes = pages.some(p => p.kind === 'routes')
   const toc = doc.getPage(0)
   // Keep the page references on their own line for long uploaded drawing names.
   await label(toc, name, 54, 720, 12, 499, true, blue)
@@ -322,7 +435,9 @@ export async function compileHandoff(floors, guide, logoBytes) {
     else overview.drawCircle({ x: 80, y: y + 10.5, size: 7, color: colors[m] })
   })
   label(overview, 'Installation records', 54, 205, 14, 499, false, blue)
-  label(overview, 'See pages ' + start + '–' + pageCount + ' for full-size plans and records for each map.', 54, 185, 10.5, 499)
+  label(overview, 'See pages ' + start + '–' + pageCount + (withRoutes
+    ? ' for AP locations, suggested cable routes and installation records.'
+    : ' for AP locations and records. Add scale and mark rooms to estimate cable paths.'), 54, 185, 10.5, 499)
   label(overview, 'Check cable routes and mounting surfaces on site. Record the panel, port and MAC for each AP.', 54, 167, 10, 499)
   label(overview, 'Match the numbered map to the physical AP and return the completed record to Avantor IT.', 54, 149, 10, 499)
   if (flags.length) label(overview, 'Review before installation', 54, 123, 11.5, 499, true, red)
@@ -330,8 +445,9 @@ export async function compileHandoff(floors, guide, logoBytes) {
   for (const [i, d] of floors.entries()) {
     const ref = (i + 1) + ' / ' + floors.length
     const mapDoc = await PDFDocument.load(await cablerPdf(d, logoBytes, ref))
-    const [map] = await doc.copyPages(mapDoc, [0])
+    const [map, ...routes] = await doc.copyPages(mapDoc, mapDoc.getPageIndices())
     doc.addPage(map)
+    for (const route of routes) doc.addPage(route)
     if (!i) {
       const preview = await doc.embedPage(map)
       const scale = Math.min(499 / preview.width, 270 / preview.height)
@@ -362,5 +478,6 @@ export async function compileHandoff(floors, guide, logoBytes) {
       label(page, 'page | ' + doc.getPageCount(), 503, 39, 9.5, 53)
     }
   }
+  if (doc.getPageCount() !== pageCount) throw Error('The handoff is missing pages. Reopen the project and try again.')
   return doc.save()
 }

@@ -1079,7 +1079,10 @@ dialog:has(.handoff) {
 .handoff canvas { width: 100%; height: auto; display: block; border: 1px solid var(--line) }
 .handoff #jobInfo { margin-top: 10px }
 .handoff #jobInfo .note { margin: 8px 0 }
-.handoff #jobProgress { font-size: 12px }
+.handoff #jobProgress { font-size: 14px; font-weight: 650; color: var(--aqua); margin: 12px 0 4px }
+.handoffSections { display: flex; flex-wrap: wrap; gap: 5px; padding-top: 6px; border-top: 1px solid var(--line) }
+.handoffSections button { min-height: 32px; font-size: 12px; padding-inline: 9px; color: var(--deep) }
+.handoff #jobSaved:not(:empty) { overflow-wrap: anywhere; margin: 6px 0 12px; color: var(--ink) }
 @media (max-width: 560px) {
   dialog:has(.handoff) .modalBody { padding-inline: 12px }
   .handoffNav, .handoffActions { gap: 4px }

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { takeoff } from '../studio/takeoff.mjs'
 import { sample } from '../studio/sample.mjs'
-import { handoffName, reviewMaps } from '../studio/handoff.mjs'
-import { editions, guidePath, verifyGuide, readGuide, summarize } from '../studio/vendor-guide.mjs'
+import { handoffName, reviewMaps, writeHandoff } from '../studio/handoff.mjs'
+import { editions, guidePath, verifyGuide, readGuide, summarize, routesFor, handoffPages } from '../studio/vendor-guide.mjs'
 import { compileHandoff, vendorPdf } from '../studio/cabler.mjs'
 import { PDFDocument } from '../studio/vendor/pdf-lib.mjs'
 
@@ -53,9 +53,63 @@ test('scope starts with the open floor, never includes trash or adjacent project
 })
 
 test('handoff downloads use a clean PDF filename even with long or multilingual job names', () => {
-  assert.equal(handoffName('  서울 / Lab: 21*   '), '서울 Lab 21 - Cabling handoff.pdf')
-  assert.equal(handoffName('../ '), 'SignalPlan - Cabling handoff.pdf')
-  assert.equal(handoffName('x'.repeat(300)), 'x'.repeat(70) + ' - Cabling handoff.pdf')
+  const suffix = ' - Avantor cabling standards and maps - 23 pages.pdf'
+  assert.equal(handoffName('  서울 / Lab: 21*   ',23), '서울 Lab 21' + suffix)
+  assert.equal(handoffName('../ ',23), 'SignalPlan' + suffix)
+  assert.equal(handoffName('x'.repeat(300),23), 'x'.repeat(60) + suffix)
+})
+
+test('Save full PDF checks for incomplete writes and aborts when the selection changes', async () => {
+  const report = new Blob(['approved guide','full map','routes','records'])
+  let wrote, aborted, closed
+  const handle = {
+    createWritable: async () => ({
+      write: async f => { wrote = f },
+      abort: async () => { aborted = true },
+      close: async () => { closed = true },
+    }),
+    getFile: async () => ({name:'complete.pdf',size:wrote.size}),
+  }
+  assert.equal(await writeHandoff(handle, report, () => {}),'complete.pdf')
+  assert.equal(wrote,report)
+  assert.equal(closed,true)
+  handle.getFile = async () => ({size:2})
+  await assert.rejects(writeHandoff(handle, report, () => {}),/Incomplete/)
+  let checks = 0
+  closed = false
+  await assert.rejects(writeHandoff(handle, report, () => {
+    if (++checks === 2) throw Error('stale')
+  }),/stale/)
+  assert.equal(aborted,true)
+  assert.equal(closed,false)
+})
+
+test('route sheets group by room and paginate every assigned AP exactly once without editing the job', () => {
+  const d = floor('Any warehouse',['IDF2','MDF1','IDF1'],71)
+  const before = structuredClone(d)
+  const sheets = routesFor(d)
+  assert.equal(sheets[0].room,'MDF 01')
+  assert.ok(sheets.length >= 5)
+  assert.deepEqual(sheets.flatMap(s=>s.runs.map(q=>q.id)).sort(),d.rows.map(q=>q.id).sort())
+  for (const s of sheets) {
+    assert.ok(s.runs.length && s.runs.length <= 16)
+    assert.ok(s.runs.every(q => q.room === s.room))
+  }
+  assert.deepEqual(d,before)
+})
+
+test('a single MDF shows standards first, a clean plan, suggested paths and AP records in one PDF', () => {
+  const d = floor('Any floor',['MDF1'],15)
+  const pages = handoffPages([d])
+  assert.equal(pages.length,23)
+  assert.equal(pages[0].name,'Avantor cabling standards')
+  assert.deepEqual(pages.slice(18).map(p=>p.kind),['overview','history','plan','routes','record'])
+  assert.match(pages[21].name,/MDF 01/)
+  assert.ok(pages.every(p=>!p.name.includes('IDF')))
+  const missing = floor('Unmarked',[])
+  assert.deepEqual(routesFor(missing),[])
+  assert.equal(handoffPages([missing]).length,25)
+  assert.equal(handoffPages([missing]).filter(p=>p.kind==='routes').length,0)
 })
 
 test('guide loading fails closed on a missing or replaced template', async () => {
@@ -77,9 +131,12 @@ test('private guide is preserved with the overview, numbered field plans and one
     for (let n = 0; n < edition.pages; n++) base.addPage([612,792]).drawText('Original ' + n)
     const bytes = await compileHandoff(maps, await base.save())
     const pdf = await PDFDocument.load(bytes)
-    assert.equal(pdf.getPageCount(),edition.pages + maps.reduce((n,d) => n+1+Math.ceil(d.rows.length/20),0))
+    const index = handoffPages(maps)
+    assert.equal(pdf.getPageCount(),index.length)
+    for (const [n,page] of index.entries())
+      assert.equal(pdf.getPage(n).getWidth(),['plan','routes'].includes(page.kind) ? 1224 : 612)
     assert.equal(pdf.getPage(edition.pages).getWidth(),1224)
-    assert.equal(pdf.getPage(edition.pages+1).getWidth(),612)
+    assert.equal(pdf.getPage(edition.pages+1).getWidth(),1224)
     assert.match(pdf.getTitle(), /Team job/)
     assert.deepEqual(maps,copy)
   }
@@ -90,6 +147,9 @@ test('export offers review, Excel and printing while recovery remains available 
   const menu = src.slice(src.indexOf("case 'export':"),src.indexOf("case 'vendorGuides':"))
   assert.deepEqual([...menu.matchAll(/menu\('([a-zA-Z]+)'/g)].map(m=>m[1]),['cablerPdf','materialsXlsx','print'])
   assert.match(src, /Export recovery file/)
+  assert.match(menu,/Avantor cabling standards/)
+  assert.doesNotMatch(menu,/Print or save PDF/)
+  assert.doesNotMatch(src,/\.cablerPdf\(/)
   assert.match(src, /case 'csv':[\s\S]*?return csv\(p, s\)/)
   assert.doesNotMatch(menu,/Editable map|Cable schedule|CSV/)
 })

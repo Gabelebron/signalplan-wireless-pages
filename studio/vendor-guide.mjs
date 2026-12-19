@@ -17,6 +17,52 @@ export const editions = {
 
 export const guidePath = key => 'drawings/guide-' + editions[key].digest
 
+export const recordRows = 20
+// The PDF and its page picker share the same room grouping and pagination.
+// Focus each sheet on one cabinet. Split busy maps into smaller geographic groups.
+export function routesFor(d) {
+  const groups = new Map()
+  for (const row of d.rows) {
+    if (row.status === 'unchecked' || !Number.isFinite(row.link) || !Number.isFinite(row.total) ||
+        !row.points || row.points.length < 2) continue
+    if (!groups.has(row.room)) groups.set(row.room, [])
+    groups.get(row.room).push(row)
+  }
+  const sheets = []
+  const rank = room => room.startsWith('MDF') ? 0 : 1
+  for (const [room, rows] of [...groups].sort(([a],[b]) => rank(a) - rank(b) || a.localeCompare(b, 'en', { numeric: true }))) {
+    const perPage = 16
+    const count = Math.ceil(rows.length / perPage)
+    if (count > 1) {
+      const axis = d.w > d.h ? 'x' : 'y'
+      rows.sort((a, b) => a[axis] - b[axis])
+    }
+    for (let i = 0; i < count; i++) {
+      const runs = rows.slice(Math.floor(i * rows.length / count), Math.floor((i+1) * rows.length / count))
+      sheets.push({ room, runs, name: room + (count > 1 ? ' (' + (i + 1) + '/' + count + ')' : '') })
+    }
+  }
+  return sheets
+}
+
+export function handoffPages(floors) {
+  const guide = editions[summarize(floors).key]
+  const pages = Array.from({ length: guide.pages }, (_, i) => {
+    if (i + 1 === guide.mapPage) return { kind: 'overview', name: 'Job overview' }
+    if (i + 1 === guide.pages) return { kind: 'history', name: 'Document history' }
+    return { kind: 'guide', name: 'Avantor cabling standards' }
+  })
+  for (const floor of floors) {
+    const suffix = ' · ' + floor.title
+    pages.push({ kind: 'plan', name: 'AP locations' + suffix })
+    for (const s of routesFor(floor))
+      pages.push({ kind: 'routes', name: 'Suggested routes · ' + s.name + suffix })
+    for (let j = 0; j < floor.rows.length; j += recordRows)
+      pages.push({ kind: 'record', name: 'AP record ' + (j / recordRows + 1) + suffix })
+  }
+  return pages
+}
+
 export async function verifyGuide(bytes, key) {
   if (!bytes?.length || bytes.length > 10000000) throw Error('Choose a prepared vendor guide PDF.')
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
